@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Abtrag</title>
+  <meta name="claude:search" content="Abtrag ist ein 2D-Incremental-Game in Seitenansicht für ein bis zwei Spieler an einer Tastatur. Man trägt einen riesigen Berg aus Blöcken ab und kauft Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="view" aria-label="Spielfeld"></canvas>
+    <div id="win" hidden>
+      <h1>Der Berg ist weg.</h1>
+      <p id="winText"></p>
+    </div>
+
+    <div id="mountain" class="hud">
+      <canvas id="map" aria-label="Übersicht über den Berg"></canvas>
+      <div class="row">
+        <div id="progress">0,00 % abgetragen</div>
+        <button id="mapButton" type="button" aria-label="Große Karte" aria-expanded="false" aria-controls="mapScreen"><kbd>M</kbd></button>
+      </div>
+      <p id="intro">Lauft gegen einen Block, um ihn abzubauen. Runter gräbt, hoch springt und klettert. Upgrades gibt es im Shop am Start.</p>
+    </div>
+
+    <div id="wallet" class="hud">
+      <div>
+        <div id="money">0</div>
+        <div id="rate">0 pro Sekunde</div>
+        <div id="cheat" hidden>Cheat-Modus an</div>
+      </div>
+      <button id="shopButton" type="button" aria-expanded="false" aria-controls="shop">Shop <kbd id="shopKey">E</kbd><span id="shopWay" title="Entfernung zum Shop in Blöcken" hidden></span></button>
+    </div>
+
+    <div id="devices" class="hud" hidden>
+      <p><i class="p1"></i><b id="device0"></b><kbd>Leertaste</kbd><kbd>Q</kbd></p>
+      <p><i class="p2"></i><b id="device1"></b><kbd>Enter</kbd><kbd>-</kbd></p>
+    </div>
+
+    <div id="timer" class="hud">
+      <div>
+        <div id="playClock" title="Spielzeit">0:00</div>
+        <div id="dayClock" title="Uhrzeit"></div>
+      </div>
+      <button id="menuButton" type="button" aria-expanded="false" aria-controls="menu">Menü <kbd>Esc</kbd></button>
+    </div>
+
+    <section id="shop" aria-label="Shop" hidden>
+      <header id="shopHead" hidden><i id="shopColor"></i><span id="shopWho"></span><b id="shopMoney"></b></header>
+      <div id="upgrades"></div>
+    </section>
+
+    <section id="mapScreen" class="screen" aria-label="Karte" hidden>
+      <header>
+        <h1 id="mapTitle"></h1>
+        <span id="mapCount"></span>
+        <button class="close" type="button">Schließen <kbd>M</kbd></button>
+      </header>
+      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges"></canvas></div>
+      <ul id="layers"></ul>
+    </section>
+
+    <section id="incomeScreen" class="screen" aria-label="Einnahmen" hidden>
+      <header>
+        <h1>Einnahmen</h1>
+        <div id="ranges" role="group" aria-label="Zeitraum">
+          <button type="button" data-range="recent" aria-pressed="true">Letzte 5 Minuten</button>
+          <button type="button" data-range="all" aria-pressed="false">Ganzes Spiel</button>
+        </div>
+        <button class="close" type="button">Schließen <kbd>G</kbd></button>
+      </header>
+      <div id="incomeBody">
+        <div id="chartSide">
+          <p class="axis">Geld pro Sekunde, nach Spielzeit</p>
+          <div class="fill">
+            <canvas id="chart" aria-label="Geld pro Sekunde über die Spielzeit, aufgeteilt nach Quelle"></canvas>
+            <p id="chartEmpty">Noch keine Daten. Die erste Säule erscheint nach 5 Sekunden Spielzeit.</p>
+            <div id="tip" hidden></div>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th scope="col">Quelle</th><th scope="col">Geld</th><th scope="col">Anteil</th></tr></thead>
+          <tbody id="incomeRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="menu" aria-label="Menü" hidden>
+      <div>
+        <h1>Pause</h1>
+        <button class="close" type="button">Weiterspielen <kbd>Esc</kbd></button>
+        <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
+        <button id="reset" type="button">Neu starten</button>
+        <table>
+          <thead><tr><td></td><th scope="col"><i class="p1"></i>Spieler 1</th><th scope="col"><i class="p2"></i>Spieler 2</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
+            <tr><th scope="row">Gerät benutzen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
+            <tr><th scope="row">Gerät wechseln</th><td>Q</td><td>- oder Num -</td></tr>
+            <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
+            <tr><th scope="row">Karte</th><td colspan="2">M</td></tr>
+            <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
+          </tbody>
+        </table>
+        <p id="joinHint">Spieler 2 steigt mit einer Pfeiltaste ein.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,248 @@
+/* Regel: Alles ist kühl und blass. Warme Farben gehören nur den Spielern. */
+:root {
+  color-scheme: light;
+  --ice: #eef3f6;
+  --sky: #d9e3ea;
+  --line: #cbd7df;
+  --ink: #16242f;
+  --muted: #52677a;
+  --p1: #ff5a36;
+  --p2: #ffc21a;
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body { height: 100%; }
+
+[hidden] { display: none !important; }
+
+body {
+  overflow: hidden;
+  background: var(--sky);
+  color: var(--ink);
+  font: 14px/1.35 Bahnschrift, "DIN Alternate", "Roboto Condensed", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+#stage { position: relative; height: 100%; overflow: hidden; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#win {
+  position: absolute;
+  top: 18%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
+}
+#win h1 { font-size: 44px; font-weight: 600; }
+#win p { color: var(--muted); font-size: 17px; }
+
+/* Anzeigen in den Ecken, lesbar auch vor dunklem Gestein */
+.hud, #shop {
+  position: absolute;
+  background: rgba(238, 243, 246, .94);
+  border-radius: 6px;
+}
+.hud { top: 12px; padding: 10px 12px; }
+
+/* Oben links: Berg und Fortschritt */
+#mountain { left: 12px; width: 264px; }
+#map { display: block; width: 100%; cursor: pointer; }
+.row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+#progress { font-size: 20px; line-height: 1.2; }
+#intro { margin-top: 8px; font-size: 16px; }
+
+/* Oben rechts: Geld und Shop-Knopf */
+#wallet { right: 12px; display: flex; align-items: center; gap: 8px; }
+#wallet > div { margin-right: 10px; }
+#money { font-size: 30px; line-height: 1; font-weight: 600; }
+#rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
+#cheat { font-size: 13px; white-space: nowrap; }
+#shopButton, #mapButton, .close, #ranges button, #menuButton, #menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px 9px 14px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--line);
+  color: var(--ink);
+  font: inherit;
+  font-size: 17px;
+  cursor: pointer;
+}
+#mapButton { padding: 4px; background: none; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #menuButton:hover, #menu button:hover { background: #bccbd5; }
+#shopButton.can { background: var(--ink); color: #fff; }   /* etwas ist bezahlbar */
+#shopButton.can:hover { background: #2a3d4d; }
+#shopButton[aria-disabled="true"] { cursor: default; }
+kbd {
+  min-width: 22px;
+  padding: 1px 5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Shop-Pop-up unter dem Knopf */
+#shop {
+  top: 88px;
+  background: var(--ice);
+  right: 12px;
+  width: min(800px, calc(100% - 24px));
+  max-height: calc(100% - 100px);
+  overflow-y: auto;
+  padding: 6px 10px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+#wallet:has(#cheat:not([hidden])) ~ #shop { top: 106px; max-height: calc(100% - 118px); }   /* Anzeige ist eine Zeile höher */
+/* Zu zweit: nur die Bildhälfte dessen, der einkauft */
+#shop.half { width: min(800px, calc(50% - 24px)); }
+#shop.half.left { top: 12px; right: auto; left: 12px; max-height: calc(100% - 100px); }
+#shopHead { display: flex; align-items: center; gap: 8px; padding: 8px 8px 2px; font-size: 16px; }
+#shopHead b { margin-left: auto; font-size: 20px; font-weight: 600; }
+#upgrades { columns: 3 225px; column-gap: 14px; }   /* höchstens 3 Spalten, bei wenig Platz weniger */
+#upgrades section { break-inside: avoid; }
+#shop h2 {
+  padding: 9px 8px 1px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.up {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  width: 100%;
+  padding: 2px 8px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.up .name { font-size: 15px; line-height: 1.2; }
+.up .val { grid-row: 2; font-size: 13px; line-height: 1.2; color: var(--muted); }
+.up .cost { grid-row: 1 / 3; grid-column: 2; font-size: 15px; }
+
+/* Sparbalken: wie nah ist das nächste Upgrade */
+.up::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  background: var(--muted);
+  opacity: .45;
+  transform: scaleX(var(--saved, 0));
+  transform-origin: left;
+}
+
+.up.can { color: var(--ink); cursor: pointer; }
+.up.can .cost {
+  padding: 4px 9px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: #fff;
+}
+.up.can::after, .up.max::after { display: none; }
+.up.can:hover { background: #dfe8ee; }
+.up.can:active { background: #d2dee6; }
+
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* Unten links: Geräte, unten rechts: Zeit und Menü */
+.p1, .p2 { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }
+.p1 { background: var(--p1); }
+.p2 { background: var(--p2); }
+#devices { top: auto; bottom: 12px; left: 12px; }
+#devices p { display: flex; align-items: center; gap: 7px; }
+#devices p + p { margin-top: 5px; }
+#devices b { min-width: 66px; font-size: 16px; font-weight: 400; }
+#devices kbd { color: var(--muted); }
+#timer { top: auto; bottom: 12px; right: 12px; display: flex; align-items: center; gap: 14px; padding: 7px 8px 7px 12px; }
+#playClock { font-size: 18px; line-height: 1.1; }
+#dayClock { color: var(--muted); font-size: 13px; }
+#menuButton { font-size: 15px; padding: 7px 9px 7px 12px; }
+
+/* Menü (Esc) */
+#menu { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; background: rgba(217, 227, 234, .8); }
+#menu > div { display: grid; gap: 8px; width: min(440px, calc(100% - 24px)); padding: 24px; border-radius: 8px; background: var(--ice); }
+#menu h1 { margin-bottom: 6px; font-size: 30px; line-height: 1.1; font-weight: 600; }
+#menu button { justify-content: space-between; min-height: 44px; }
+#menu .close { background: var(--ink); color: #fff; }
+#menu .close:hover { background: #2a3d4d; }
+#menu table { margin-top: 12px; border-collapse: collapse; }
+#menu th, #menu td { padding: 4px 0; font-weight: 400; text-align: left; }
+#menu tbody th, #joinHint { color: var(--muted); }
+#menu th i { margin-right: 7px; vertical-align: -2px; }
+/* Vollbild: Karte (M) und Einnahmen (G) */
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 24px;
+  background: var(--ice);
+}
+.screen header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.screen h1 { font-size: 30px; line-height: 1.1; font-weight: 600; }
+.screen .close { margin-left: auto; }
+#mapCount { color: var(--muted); font-size: 16px; }
+.fill { position: relative; flex: 1; min-height: 0; }
+.fill canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+#layers { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 0; list-style: none; font-size: 15px; }
+#layers li { display: flex; align-items: center; gap: 7px; }
+#layers i { width: 14px; height: 14px; border-radius: 2px; }
+
+#ranges { display: flex; gap: 2px; }
+#ranges button { font-size: 15px; padding: 7px 12px; }
+#ranges button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+#incomeBody { flex: 1; min-height: 0; display: flex; gap: 32px; }
+#chartSide { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.axis, #chartEmpty { color: var(--muted); }
+#chartEmpty { position: absolute; top: 40%; width: 100%; text-align: center; font-size: 16px; }
+
+#incomeBody table { align-self: flex-start; margin-top: 22px; border-collapse: collapse; font-size: 16px; }
+#incomeBody th { font-weight: 400; text-align: left; white-space: nowrap; }
+#incomeBody thead th { color: var(--muted); font-size: 14px; }
+#incomeBody th, #incomeBody td { padding: 7px 0 7px 22px; }
+#incomeBody th:first-child { padding-left: 0; }
+#incomeBody td, #incomeBody th + th { text-align: right; white-space: nowrap; }
+#incomeBody tbody i { display: inline-block; width: 12px; height: 12px; margin-right: 9px; border-radius: 2px; }
+#incomeRows tr:last-child > * { border-top: 1px solid var(--line); font-weight: 600; }
+
+#tip {
+  position: absolute;
+  top: 12px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #c9d6df;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#tip p { display: flex; align-items: center; gap: 8px; }
+#tip b { min-width: 62px; font-weight: 600; color: #fff; }
+#tip i { width: 12px; height: 3px; border-radius: 2px; }
+/* Schmale Fenster */
+@media (max-width: 620px) {
+  #mountain { width: 150px; }
+  #intro { font-size: 14px; }
+}
+@media (max-width: 860px) {
+  .screen { padding: 14px; }
+  #incomeBody { flex-direction: column; gap: 10px; }
+  #incomeBody table { margin-top: 0; width: 100%; font-size: 14px; }
+  #incomeBody th, #incomeBody td { padding-block: 3px; }
+}
