@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Abtrag</title>
-  <meta name="claude:search" content="Abtrag ist ein 2D-Incremental-Game in Seitenansicht für ein bis zwei Spieler an einer Tastatur. Man trägt einen riesigen Berg aus Blöcken ab und kauft Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
+  <title>Sloprock</title>
+  <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis zwei Spieler an einer Tastatur. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,6 +13,7 @@
     <div id="win" hidden>
       <h1>Der Berg ist weg.</h1>
       <p id="winText"></p>
+      <button id="replayButton" type="button" hidden>Zeitraffer ansehen</button>
     </div>
 
     <div id="mountain" class="hud">
@@ -33,11 +34,6 @@
       <button id="shopButton" type="button" aria-expanded="false" aria-controls="shop">Shop <kbd id="shopKey">E</kbd><span id="shopWay" title="Entfernung zum Shop in Blöcken" hidden></span></button>
     </div>
 
-    <div id="devices" class="hud" hidden>
-      <p><i class="p1"></i><b id="device0"></b><kbd>Leertaste</kbd><kbd>Q</kbd></p>
-      <p><i class="p2"></i><b id="device1"></b><kbd>Enter</kbd><kbd>-</kbd></p>
-    </div>
-
     <div id="timer" class="hud">
       <div>
         <div id="playClock" title="Spielzeit">0:00</div>
@@ -47,17 +43,32 @@
     </div>
 
     <section id="shop" aria-label="Shop" hidden>
-      <header id="shopHead" hidden><i id="shopColor"></i><span id="shopWho"></span><b id="shopMoney"></b></header>
-      <div id="upgrades"></div>
+      <header id="shopHead" hidden>
+        <i id="shopColor"></i><span id="shopWho"></span>
+        <button id="maxAll" type="button" hidden>Alles maximieren</button>
+        <b id="shopMoney"></b>
+        <button id="shopClose" class="close" type="button">Schließen <kbd id="shopExit"></kbd></button>
+      </header>
+      <div id="tree"></div>
+      <div id="detail">
+        <b id="upName"></b><span id="upLevel"></span>
+        <p id="upInfo"></p>
+        <span id="upValue"></span><span><span id="upCost"></span> <kbd id="upKey"></kbd></span>
+      </div>
     </section>
 
     <section id="mapScreen" class="screen" aria-label="Karte" hidden>
       <header>
         <h1 id="mapTitle"></h1>
         <span id="mapCount"></span>
+        <div id="zoom" role="group" aria-label="Zoom">
+          <button id="zoomOut" type="button" aria-label="Herauszoomen">−</button>
+          <button id="zoomIn" type="button" aria-label="Hineinzoomen">+</button>
+          <button id="zoomAll" type="button">Ganzer Berg</button>
+        </div>
         <button class="close" type="button">Schließen <kbd>M</kbd></button>
       </header>
-      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges"></canvas></div>
+      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad zoomt, Ziehen verschiebt."></canvas></div>
       <ul id="layers"></ul>
     </section>
 
@@ -86,6 +97,17 @@
       </div>
     </section>
 
+    <section id="replay" class="screen" aria-label="Zeitraffer" hidden>
+      <header>
+        <h1>Der Berg ist weg.</h1>
+        <span id="replayText"></span>
+        <button id="replayAgain" type="button">Noch mal abspielen</button>
+        <button class="close" type="button">Schließen <kbd>Esc</kbd></button>
+      </header>
+      <div class="fill"><canvas id="replayMap" aria-label="Zeitraffer: der Berg wird abgetragen"></canvas></div>
+      <footer><span id="replayClock"></span><i id="replayBar"></i><span id="replayShare"></span></footer>
+    </section>
+
     <section id="menu" aria-label="Menü" hidden>
       <div>
         <h1>Pause</h1>
@@ -96,10 +118,10 @@
           <thead><tr><td></td><th scope="col"><i class="p1"></i>Spieler 1</th><th scope="col"><i class="p2"></i>Spieler 2</th></tr></thead>
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
-            <tr><th scope="row">Gerät benutzen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
-            <tr><th scope="row">Gerät wechseln</th><td>Q</td><td>- oder Num -</td></tr>
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
-            <tr><th scope="row">Karte</th><td colspan="2">M</td></tr>
+            <tr><th scope="row">Im Skilltree wählen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
+            <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
+            <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
           </tbody>
         </table>
@@ -109,6 +131,7 @@
   </main>
 
   <script src="config.js"></script>
+  <script src="mountain.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

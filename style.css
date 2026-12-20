@@ -1,4 +1,5 @@
-/* Regel: Alles ist kühl und blass. Warme Farben gehören nur den Spielern. */
+/* Rule: everything is cool and pale. Warm colours belong to the players only.
+   Wanted exceptions: the red dot of seeker drones (game.js) and --pick in the shop. */
 :root {
   color-scheme: light;
   --ice: #eef3f6;
@@ -8,6 +9,7 @@
   --muted: #52677a;
   --p1: #ff5a36;
   --p2: #ffc21a;
+  --pick: #a820ff;   /* selected upgrade, used nowhere else */
 }
 
 * { box-sizing: border-box; margin: 0; }
@@ -37,7 +39,7 @@ body {
 #win h1 { font-size: 44px; font-weight: 600; }
 #win p { color: var(--muted); font-size: 17px; }
 
-/* Anzeigen in den Ecken, lesbar auch vor dunklem Gestein */
+/* Panels in the corners, readable in front of dark rock too */
 .hud, #shop {
   position: absolute;
   background: rgba(238, 243, 246, .94);
@@ -45,20 +47,20 @@ body {
 }
 .hud { top: 12px; padding: 10px 12px; }
 
-/* Oben links: Berg und Fortschritt */
+/* Top left: mountain and progress */
 #mountain { left: 12px; width: 264px; }
 #map { display: block; width: 100%; cursor: pointer; }
 .row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
 #progress { font-size: 20px; line-height: 1.2; }
 #intro { margin-top: 8px; font-size: 16px; }
 
-/* Oben rechts: Geld und Shop-Knopf */
+/* Top right: money and shop button */
 #wallet { right: 12px; display: flex; align-items: center; gap: 8px; }
 #wallet > div { margin-right: 10px; }
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #menuButton, #menu button {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -72,8 +74,8 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #menuButton:hover, #menu button:hover { background: #bccbd5; }
-#shopButton.can { background: var(--ink); color: #fff; }   /* etwas ist bezahlbar */
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover { background: #bccbd5; }
+#shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
 #shopButton[aria-disabled="true"] { cursor: default; }
 kbd {
@@ -86,7 +88,7 @@ kbd {
   text-align: center;
 }
 
-/* Shop-Pop-up unter dem Knopf */
+/* Shop window below the button */
 #shop {
   top: 88px;
   background: var(--ice);
@@ -94,86 +96,110 @@ kbd {
   width: min(800px, calc(100% - 24px));
   max-height: calc(100% - 100px);
   overflow-y: auto;
-  padding: 6px 10px 12px;
+  padding: 10px 10px 0;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
-#wallet:has(#cheat:not([hidden])) ~ #shop { top: 106px; max-height: calc(100% - 118px); }   /* Anzeige ist eine Zeile höher */
-/* Zu zweit: nur die Bildhälfte dessen, der einkauft */
+#wallet:has(#cheat:not([hidden])) ~ #shop { top: 106px; max-height: calc(100% - 118px); }   /* the panel above is one line taller */
+/* With two players: only the half of whoever is shopping */
 #shop.half { width: min(800px, calc(50% - 24px)); }
 #shop.half.left { top: 12px; right: auto; left: 12px; max-height: calc(100% - 100px); }
-#shopHead { display: flex; align-items: center; gap: 8px; padding: 8px 8px 2px; font-size: 16px; }
-#shopHead b { margin-left: auto; font-size: 20px; font-weight: 600; }
-#upgrades { columns: 3 225px; column-gap: 14px; }   /* höchstens 3 Spalten, bei wenig Platz weniger */
-#upgrades section { break-inside: avoid; }
-#shop h2 {
-  padding: 9px 8px 1px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--muted);
-}
+#shopHead { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px 4px; font-size: 16px; }
+#shopHead b { font-size: 20px; font-weight: 600; }
+#maxAll { margin-left: auto; padding: 5px 12px; font-size: 15px; }
+#shopClose { margin-left: 6px; padding: 5px 7px 5px 12px; font-size: 15px; }
+#shopHead:has(#maxAll[hidden]) b { margin-left: auto; }
 
-.up {
+/* Skill tree: a grid of nodes, the lines run behind them from tile to tile */
+#tree {
+  --tile: 44px;
+  --text: 34px;   /* height of name and price below the tile */
   position: relative;
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  width: 100%;
-  padding: 2px 8px 4px;
+  grid-template: repeat(var(--rows), clamp(82px, 13vh, 116px)) / repeat(var(--cols), 1fr);
+}
+.links { position: absolute; inset: 0; width: 100%; height: 100%; transform: translateY(calc(var(--text) / -2)); }
+.links line { stroke: var(--line); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.links .open { stroke: var(--muted); }
+
+.node {
+  position: relative;
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  justify-items: center;
+  padding: 0;
   border: 0;
-  border-radius: 4px;
   background: none;
   color: var(--muted);
   font: inherit;
-  text-align: left;
   cursor: default;
 }
-.up .name { font-size: 15px; line-height: 1.2; }
-.up .val { grid-row: 2; font-size: 13px; line-height: 1.2; color: var(--muted); }
-.up .cost { grid-row: 1 / 3; grid-column: 2; font-size: 15px; }
-
-/* Sparbalken: wie nah ist das nächste Upgrade */
-.up::after {
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--tile);
+  height: var(--tile);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #cfdbe3;
+}
+.tile svg { width: 26px; height: 26px; margin-bottom: 4px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Bar at the bottom of the tile: level out of the highest level */
+.tile::after {
   content: "";
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 2px;
-  background: var(--muted);
-  opacity: .45;
-  transform: scaleX(var(--saved, 0));
-  transform-origin: left;
+  inset: auto 0 0;
+  height: 5px;
+  background: linear-gradient(to right, #17a3ad calc(var(--level, 0) * 100%), rgba(82, 103, 122, .22) 0);
 }
+.name, .cost { height: calc(var(--text) / 2); padding: 0 3px; background: var(--ice); font-size: 13px; line-height: 17px; white-space: nowrap; }
+.name { color: var(--ink); }
 
-.up.can { color: var(--ink); cursor: pointer; }
-.up.can .cost {
-  padding: 4px 9px;
-  border-radius: 3px;
-  background: var(--ink);
-  color: #fff;
+.node.can { cursor: pointer; }
+.node.can .tile { background: var(--ink); color: #fff; }
+.node.can .tile::after { background: linear-gradient(to right, #6fe0e4 calc(var(--level, 0) * 100%), rgba(255, 255, 255, .22) 0); }
+.node.can .cost { color: var(--ink); font-weight: 600; }
+.node.can:active .tile { transform: translateY(1px); }
+.node.max .tile { background: #a9e3e7; color: var(--ink); }
+.node.locked .tile { background: var(--ice); box-shadow: inset 0 0 0 2px var(--line); color: #9fb1be; }
+.node.locked .tile::after { display: none; }
+.node.locked .name { color: var(--muted); }
+.node { scroll-margin: 12px 0 110px; }   /* the explanation covers the bottom */
+.node.shown .tile { outline: 4px solid var(--pick); outline-offset: -1px; box-shadow: 0 0 0 9px rgba(168, 32, 255, .22); }
+.node.shown .name { position: relative; top: 3px; background: none; }   /* stays readable on top of the glow */
+
+/* Explanation of the selected upgrade */
+#detail {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 16px;
+  padding: 9px 8px 11px;
+  border-top: 1px solid var(--line);
+  background: var(--ice);
 }
-.up.can::after, .up.max::after { display: none; }
-.up.can:hover { background: #dfe8ee; }
-.up.can:active { background: #d2dee6; }
+#detail b { font-size: 17px; font-weight: 600; }
+#detail p { grid-column: 1 / 3; color: var(--muted); }
+#upLevel { color: var(--muted); }
+#upValue, #upCost { font-size: 16px; }
+#upLevel, #upValue + span { text-align: right; }
+#upKey { margin-left: 6px; }
 
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
-/* Unten links: Geräte, unten rechts: Zeit und Menü */
+/* Bottom right: time and menu */
 .p1, .p2 { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }
 .p1 { background: var(--p1); }
 .p2 { background: var(--p2); }
-#devices { top: auto; bottom: 12px; left: 12px; }
-#devices p { display: flex; align-items: center; gap: 7px; }
-#devices p + p { margin-top: 5px; }
-#devices b { min-width: 66px; font-size: 16px; font-weight: 400; }
-#devices kbd { color: var(--muted); }
 #timer { top: auto; bottom: 12px; right: 12px; display: flex; align-items: center; gap: 14px; padding: 7px 8px 7px 12px; }
 #playClock { font-size: 18px; line-height: 1.1; }
 #dayClock { color: var(--muted); font-size: 13px; }
 #menuButton { font-size: 15px; padding: 7px 9px 7px 12px; }
 
-/* Menü (Esc) */
+/* Menu (Esc) */
 #menu { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; background: rgba(217, 227, 234, .8); }
 #menu > div { display: grid; gap: 8px; width: min(440px, calc(100% - 24px)); padding: 24px; border-radius: 8px; background: var(--ice); }
 #menu h1 { margin-bottom: 6px; font-size: 30px; line-height: 1.1; font-weight: 600; }
@@ -184,7 +210,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #menu th, #menu td { padding: 4px 0; font-weight: 400; text-align: left; }
 #menu tbody th, #joinHint { color: var(--muted); }
 #menu th i { margin-right: 7px; vertical-align: -2px; }
-/* Vollbild: Karte (M) und Einnahmen (G) */
+/* Full screen: map (M) and income (G) */
 .screen {
   position: absolute;
   inset: 0;
@@ -197,9 +223,15 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .screen header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .screen h1 { font-size: 30px; line-height: 1.1; font-weight: 600; }
 .screen .close { margin-left: auto; }
-#mapCount { color: var(--muted); font-size: 16px; }
+#mapCount, #replayText { color: var(--muted); font-size: 16px; }
 .fill { position: relative; flex: 1; min-height: 0; }
 .fill canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#bigMap { touch-action: none; }
+#bigMap.zoomed { cursor: grab; }
+#bigMap.zoomed:active { cursor: grabbing; }
+#zoom { display: flex; gap: 2px; }
+#zoom button { min-width: 38px; justify-content: center; padding: 7px 12px; }
+button:disabled { opacity: .45; cursor: default; }
 
 #layers { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 0; list-style: none; font-size: 15px; }
 #layers li { display: flex; align-items: center; gap: 7px; }
@@ -235,7 +267,15 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #tip p { display: flex; align-items: center; gap: 8px; }
 #tip b { min-width: 62px; font-weight: 600; color: #fff; }
 #tip i { width: 12px; height: 3px; border-radius: 2px; }
-/* Schmale Fenster */
+/* Time-lapse at the end */
+#win button { margin: 14px auto 0; padding: 9px 16px; pointer-events: auto; }
+#replayAgain { padding: 7px 14px; font-size: 15px; }
+#replay footer { display: flex; align-items: center; gap: 16px; font-size: 20px; }
+#replayClock { min-width: 74px; }
+#replayShare { min-width: 160px; text-align: right; }
+#replayBar { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) calc(var(--part, 0) * 100%), var(--line) 0); }
+
+/* Narrow windows */
 @media (max-width: 620px) {
   #mountain { width: 150px; }
   #intro { font-size: 14px; }

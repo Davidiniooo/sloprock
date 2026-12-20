@@ -4,75 +4,19 @@
   const C = CONFIG;
   const W = C.worldWidth, H = C.worldHeight;
   const PW = 0.7, PH = 0.9, HW = PW / 2, HH = PH / 2, EPS = 1e-4;
-  const SAVE_KEY = 'abtrag-save-1';
+  const SAVE_KEY = 'sloprock-save-1', OLD_SAVE_KEY = 'abtrag-save-1';   // the game used to be called Abtrag
   const $ = id => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
 
-  /* ---------- Zufall und Rauschen (immer derselbe Berg) ---------- */
+  /* ---------- Mountain ---------- */
 
-  function hash(x, y, s) {
-    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s + C.seed, 1274126177);
-    h = Math.imul(h ^ (h >>> 13), 1103515245);
-    h ^= h >>> 16;
-    return (h >>> 0) / 4294967296;
-  }
-  function noise(x, y, s) {
-    const xi = Math.floor(x), yi = Math.floor(y);
-    let fx = x - xi, fy = y - yi;
-    fx = fx * fx * (3 - 2 * fx);
-    fy = fy * fy * (3 - 2 * fy);
-    return lerp(
-      lerp(hash(xi, yi, s), hash(xi + 1, yi, s), fx),
-      lerp(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), fx), fy);
-  }
-
-  /* ---------- Berg ---------- */
-
-  const block = new Uint8Array(W * H);    // 0 = leer, sonst Schicht + 1
-  const origin = new Uint8Array(W * H);   // Ursprungszustand
-  const ore = new Uint8Array(W * H);
-  const snow = new Uint8Array(W * H);
+  const { hash, origin, ore, snow, total: totalBlocks } = MOUNTAIN;   // origin = untouched state
+  const block = new Uint8Array(W * H);    // 0 = empty, otherwise layer index + 1
   const hp = new Float64Array(W * H);
-  const colTop = new Int16Array(W);       // oberster Block je Spalte
-  let totalBlocks = 0, minedBlocks = 0;
-
-  function generate() {
-    for (let x = C.mountainLeft; x < C.mountainRight; x++) {
-      const t = x < C.mountainPeakX
-        ? (x - C.mountainLeft) / (C.mountainPeakX - C.mountainLeft)
-        : (C.mountainRight - x) / (C.mountainRight - C.mountainPeakX);
-      let h = C.mountainPeak * (0.45 * t + 0.55 * t ** 1.9) + 7 * (1 - Math.exp(-t * 45));
-      h += (noise(x / 30, 0, 1) - 0.5) * 40 * Math.sqrt(t) + (noise(x / 5, 0, 2) - 0.5) * 7 * Math.sqrt(t);
-      h = clamp(Math.round(h), 1, H - 4);
-      for (let y = H - h; y < H; y++) origin[y * W + x] = 1;
-    }
-
-    // Tiefe = Abstand zur Oberfläche, per Breitensuche von der Luft aus
-    const depth = new Int16Array(W * H).fill(-1);
-    const queue = [];
-    for (let i = 0; i < W * H; i++) if (!origin[i]) { depth[i] = 0; queue.push(i); }
-    for (let q = 0; q < queue.length; q++) {
-      const i = queue[q], x = i % W, d = depth[i] + 1;
-      const visit = j => { if (j >= 0 && j < W * H && depth[j] < 0) { depth[j] = d; queue.push(j); } };
-      if (x > 0) visit(i - 1);
-      if (x < W - 1) visit(i + 1);
-      visit(i - W);
-      visit(i + W);
-    }
-
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      if (!origin[i]) continue;
-      const d = depth[i] + (noise(x / 9, y / 9, 3) - 0.5) * 8;
-      let l = 0;
-      while (l < LAYERS.length - 1 && d >= LAYERS[l + 1].depth) l++;
-      origin[i] = l + 1;
-      ore[i] = noise(x / 2.6, y / 2.6, 4) > 0.83 ? 1 : 0;
-      snow[i] = depth[i] <= 3 && y < H - C.snowLine + (noise(x / 7, 0, 5) - 0.5) * 26 ? 1 : 0;
-      totalBlocks++;
-    }
-  }
+  const colTop = new Int16Array(W);       // topmost block of each column
+  const minedAt = new Uint16Array(W * H);   // play time in seconds when a block broke, 0 = not yet or unknown
+  let minedBlocks = 0;
 
   function resetMountain() {
     minedBlocks = 0;
@@ -95,33 +39,40 @@
   }
   const minable = (x, y) => x >= 0 && x < W && y >= 0 && y < H && block[y * W + x] > 0;
 
-  /* ---------- Fortschritt, Geld, Upgrades ---------- */
+  /* ---------- Progress, money, upgrades ---------- */
 
   const level = {};
-  const S = {};            // aktuelle Werte aller Variablen
+  const S = {};            // current value of every upgrade variable
   let money = 0, earned = 0, playTime = 0, won = false;
 
   function refreshStats() {
     for (const u of UPGRADES) S[u.id] = u.value(level[u.id]);
   }
-  const costOf = u => Math.round(u.cost * u.growth ** level[u.id]);
+  const costOf = u => costAt(u, level[u.id]);
 
-  // Cheat-Modus: alles ist bezahlbar, das echte Geld bleibt unangetastet.
+  // Cheat mode: everything is affordable, the real money stays untouched.
   let cheat = false;
   const canAfford = cost => cheat || money >= cost;
 
-  const unlocked = u => !u.needs || level[u.needs] > 0;
+  const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
 
   function buy(u) {
     const cost = costOf(u);
     if (level[u.id] >= u.max || !unlocked(u) || !canAfford(cost)) return false;
     if (!cheat) money -= cost;
     level[u.id]++;
-    if (level[u.id] === 1 && DEVICES.some(d => d.id === u.id)) for (const p of players) p.device = u.id;
     refreshStats();
     syncDrones();
     updatePanel();
     return true;
+  }
+
+  function maxAll() {
+    if (!cheat) return;
+    for (const u of UPGRADES) level[u.id] = u.max;
+    refreshStats();
+    syncDrones();
+    updatePanel();
   }
 
   function teamActive() {
@@ -129,8 +80,8 @@
     return a.active && b.active && Math.hypot(a.x - b.x, a.y - b.y) <= C.teamRadius;
   }
 
-  /* Einnahmen nach Quelle, in Zeitabschnitten. recent hält die letzten Minuten,
-     all das ganze Spiel: ist all voll, werden je zwei Abschnitte zusammengelegt. */
+  /* Income by source, in time slices. "recent" holds the last minutes, "all" the
+     whole game: once "all" is full, every two slices are merged into one. */
   const zeros = () => SOURCES.map(() => 0);
   const makeSeries = merge => ({ merge, step: C.historyStep, time: 0, cur: zeros(), rows: [] });
   const income = { recent: makeSeries(false), all: makeSeries(true) };
@@ -155,7 +106,7 @@
     }
   }
 
-  // Schaden an einem Block. Gibt den Ertrag zurück, falls er zerbricht.
+  // Damages a block. Returns the gain if it breaks.
   function damage(x, y, amount, source) {
     if (!minable(x, y)) return 0;
     const i = y * W + x;
@@ -164,9 +115,9 @@
 
     const color = blockColor(i);
     block[i] = 0;
+    minedAt[i] = clamp(Math.ceil(playTime), 1, 65535);
     minedBlocks++;
     if (colTop[x] === y) settleTop(x);
-    lanes[laneOf(y)].left--;
     paintMap(i);
     burst(x + 0.5, y + 0.5, color, 6);
 
@@ -179,35 +130,43 @@
     book(FROM_LUCK, luck);
     money += gain;
     earned += gain;
-    if (minedBlocks === totalBlocks) win();
+    if (minedBlocks === totalBlocks) {
+      win();
+      setTimeout(startReplay, 2500);   // first a moment for the empty view
+    }
     return gain;
   }
 
   const hitPower = () => S.hitDamage * S.toolPower;
 
-  /* ---------- Spieler ---------- */
+  /* ---------- Players ---------- */
 
   const makePlayer = (color, keys, tag, x) => ({
     color, map: keys, tag, x, y: H - HH - EPS, vx: 0, vy: 0, face: 1,
     left: false, right: false, up: false, down: false,
     active: false, ground: true, bonk: false, cool: 0, swing: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
-    fire: false, device: null, loads: {}, armed: 0, fireDir: [1, 0], beam: null,
   });
   const players = [
-    makePlayer('#ff5a36', { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'fire', KeyQ: 'swap' }, 'W A S D', C.spawnX + 2),
+    makePlayer('#ff5a36', { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy' }, 'W A S D', C.spawnX + 2),
     makePlayer('#ffc21a', { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-      Enter: 'fire', NumpadEnter: 'fire', Numpad0: 'fire', Slash: 'swap', NumpadSubtract: 'swap' }, '↑ ← ↓ →', C.spawnX),
+      Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy' }, '↑ ← ↓ →', C.spawnX),
   ];
   players[0].active = true;
 
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu')) return;
-    const onButton = e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code.endsWith('Enter'));
     for (const p of players) {
       const k = p.map[e.code];
-      if (!k || onButton) continue;
-      if (k === 'swap') { if (!e.repeat) swapDevice(p); }
-      else p[k] = true;
+      if (!k) continue;
+      // In the shop the buyer's keys move through the skill tree. Alone, both sets of keys do.
+      if (isOpen('shop') && (p === buyer || !players[1].active)) {
+        if (k === 'buy' && e.target.tagName === 'BUTTON') continue;   // the button handles it itself
+        shopKey(k, e.repeat);
+        e.preventDefault();
+        continue;
+      }
+      if (k === 'buy') continue;
+      p[k] = true;
       p.active = true;
       p.moved = true;
       e.preventDefault();
@@ -217,11 +176,11 @@
     for (const p of players) if (p.map[e.code]) p[p.map[e.code]] = false;
   });
   function releaseKeys() {
-    for (const p of players) p.left = p.right = p.up = p.down = p.fire = false;
+    for (const p of players) p.left = p.right = p.up = p.down = false;
   }
   addEventListener('blur', releaseKeys);
 
-  // Runter > Hoch > Seite. Hoch + Seite läuft und klettert, ohne die Wand abzubauen.
+  // Down > up > sideways. Up + sideways walks and climbs without mining the wall.
   function findTarget(p, h) {
     const dir = p.down ? [0, 1] : p.up ? [0, -1] : h ? [h, 0] : null;
     if (!dir) return null;
@@ -239,7 +198,7 @@
     if (h) p.face = h;
     const target = p.target = findTarget(p, h);
 
-    // Laufen. Beim Graben nach unten/oben in die Spaltenmitte rutschen.
+    // Walking. When digging up or down, slide to the middle of the column.
     const col = Math.floor(p.x), toCenter = clamp((col + 0.5 - p.x) * 14, -4, 4);
     const flying = p.up && !p.ground && S.jetpack > 0 && !p.dry;
     let want = h * (flying ? Math.max(S.moveSpeed, S.jetpack) : S.moveSpeed);
@@ -247,7 +206,7 @@
     if (!h && p.up && p.bonk) want = toCenter;
     p.vx += (want - p.vx) * Math.min(1, dt * 18);
 
-    // Springen und klettern
+    // Jumping and climbing
     const row = Math.floor(p.y), foot = Math.floor(p.y + HH - 0.05);
     const ceiling = solid(col, row - 1);
     const l = Math.floor(p.x - HW - 0.2), r = Math.floor(p.x + HW + 0.2);
@@ -256,9 +215,9 @@
     if (p.up && p.ground && !ceiling) p.vy = -Math.sqrt(2 * C.gravity * S.jumpHeight);
     else if (p.up && wall && !p.ground) p.vy = Math.min(p.vy, -S.moveSpeed * C.climbFactor);
 
-    // Jetpack: Schub, bis das Flugtempo erreicht ist
+    // Jetpack: thrust until the flying speed is reached
     p.jet = flying;
-    // Der Tank lädt beim Stehen oder Klettern. Ist er einmal leer, muss er erst ganz voll werden.
+    // The tank refills while standing or climbing. Once empty, it has to fill up completely first.
     if (flying) p.fuel = Math.max(0, p.fuel - dt / S.jetTank);
     else if (p.ground || wall) p.fuel = Math.min(1, p.fuel + dt / S.jetCharge);
     if (p.fuel === 0) p.dry = true;
@@ -272,17 +231,16 @@
     moveY(p, p.vy * dt);
     if (p.y < -C.skyLimit) { p.y = -C.skyLimit; p.vy = Math.max(0, p.vy); }
 
-    // Abbauen
-    p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // Rest mitnehmen, sonst stimmt das Schlagtempo nicht
+    // Mining
+    p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // carry the rest over, otherwise the hit rate is off
     p.swing = Math.max(0, p.swing - dt * Math.max(5, S.hitRate * 1.2));
     if (target) {
       p.aim = target.dir;
       if (p.cool <= 0) strike(p, target);
     } else if (h) p.aim = [h, 0];
-    updateDevice(p, h, dt);
   }
 
-  // Die Spieler blockieren sich nicht, sollen sich aber nie ganz verdecken.
+  // Players do not block each other, but should never hide each other completely.
   function keepVisible() {
     const [a, b] = players, d = b.x - a.x, min = 0.28;
     if (!b.active || Math.abs(d) >= min || Math.abs(b.y - a.y) > 0.5) return;
@@ -312,7 +270,7 @@
     const top = Math.floor(p.y - HH + EPS), bot = Math.floor(p.y + HH - EPS);
     for (let r = top; r <= bot; r++) {
       if (!solid(c, r)) continue;
-      // Kleine Kante beim Überqueren einer Lücke: einfach drüberlaufen
+      // Small edge while crossing a gap: just walk over it
       if (r === bot && p.vy >= 0 && p.y + HH - r < 0.35 && !solid(c, r - 1)) {
         p.y = r - HH - EPS;
         continue;
@@ -338,94 +296,7 @@
     }
   }
 
-  /* ---------- Geräte: Kanone, Dynamit, Laser ---------- */
-
-  const shots = [], blasts = [];
-  const ownedDevices = () => DEVICES.filter(d => S[d.id] > 0);
-  const deviceOf = p => { const own = ownedDevices(); return own.find(d => d.id === p.device) || own[0]; };
-
-  function swapDevice(p) {
-    const own = ownedDevices();
-    if (!own.length) return;
-    const next = own[(own.indexOf(deviceOf(p)) + 1) % own.length];
-    p.device = next.id;
-    floats.push({ x: p.x, y: p.y - 0.9, text: next.name, life: 1.2 });
-  }
-
-  function updateDevice(p, h, dt) {
-    for (const d of DEVICES) p.loads[d.id] = Math.max(0, (p.loads[d.id] || 0) - dt * S.reload);
-    p.armed = Math.max(0, p.armed - dt);
-    p.beam = null;
-    const d = deviceOf(p);
-    if (!d || !p.fire || p.loads[d.id] > 0) return;
-    const source = players.indexOf(p);
-    p.loads[d.id] = d.cooldown;
-    p.armed = 0.6;
-
-    if (d.id === 'dynamite') {
-      shots.push({ kind: d.id, x: p.x, y: p.y, vx: p.face * 3 + p.vx * 0.5, vy: -5, life: C.fuse, source });
-      return;
-    }
-    if (d.id === 'cannon') {
-      // Gerade, steil oder schräg, je nach gehaltenen Tasten
-      const v = p.down ? 1 : p.up ? -1 : -0.08, q = p.up || p.down ? h : p.face, len = Math.hypot(q, v);
-      const dir = p.fireDir = [q / len, v / len];
-      shots.push({ kind: d.id, x: p.x + dir[0] * 0.5, y: p.y + dir[1] * 0.5, vx: dir[0] * C.shotSpeed, vy: dir[1] * C.shotSpeed, life: 6, source });
-      return;
-    }
-    const dir = p.fireDir = p.down ? [0, 1] : p.up ? [0, -1] : [p.face, 0];
-    const cx = Math.floor(p.x), cy = Math.floor(p.y);
-    let gain = 0, n = 1;
-    for (; n <= C.laserRange; n++) {
-      const x = cx + dir[0] * n, y = cy + dir[1] * n;
-      if (!minable(x, y)) { if (solid(x, y)) break; else continue; }
-      if (Math.random() < 0.06) burst(x + 0.5, y + 0.5, ORE, 1);
-      gain += damage(x, y, hitPower() * S.laser * dt, source);
-    }
-    p.beam = { dir, len: n - 0.5 };
-    if (gain > 0) floats.push({ x: p.x + dir[0] * 2, y: p.y + dir[1] * 2 - 0.5, text: '+' + short(gain), life: 1 });
-  }
-
-  function explode(s) {
-    const dynamite = s.kind === 'dynamite';
-    const r = s.kind === 'turret' ? C.turretRadius : S.blastRadius * (dynamite ? C.dynamiteRadius : 1), power = hitPower() * S[s.kind];
-    let gain = 0;
-    for (let y = Math.floor(s.y - r); y <= s.y + r; y++) for (let x = Math.floor(s.x - r); x <= s.x + r; x++) {
-      if (Math.hypot(x + 0.5 - s.x, y + 0.5 - s.y) <= r) gain += damage(x, y, power, s.source);
-    }
-    blasts.push({ x: s.x, y: s.y, r, life: 1 });
-    burst(s.x, s.y, '#ffffff', 10);
-    if (gain > 0) floats.push({ x: s.x, y: s.y, text: '+' + short(gain), life: 1.3 });
-  }
-
-  function updateShots(dt) {
-    for (let i = shots.length - 1; i >= 0; i--) {
-      const s = shots[i], dynamite = s.kind === 'dynamite';
-      s.life -= dt;
-      if (s.kind === 'turret') {   // Granate: Flugbahn ist berechnet, sie zündet genau am Ziel
-        s.vy += C.shellGravity * dt;
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        if (s.life <= 0) { explode(s); shots.splice(i, 1); }
-        continue;
-      }
-      s.vy += (dynamite ? C.gravity : C.shotGravity) * dt;
-      let hit = false;
-      // Kleine Schritte, damit nichts durch Blöcke fliegt
-      const parts = Math.ceil(Math.hypot(s.vx, s.vy) * dt / 0.3) || 1;
-      for (let n = 0; n < parts && !hit; n++) {
-        const nx = s.x + s.vx * dt / parts, ny = s.y + s.vy * dt / parts;
-        if (!dynamite) { s.x = nx; s.y = ny; hit = solid(Math.floor(nx), Math.floor(ny)); continue; }
-        if (solid(Math.floor(nx), Math.floor(s.y))) s.vx = 0; else s.x = nx;
-        if (solid(Math.floor(s.x), Math.floor(ny + 0.15))) { s.vy = 0; s.vx *= 0.7; } else s.y = ny;
-      }
-      if (hit || (dynamite && s.life <= 0)) explode(s);
-      if (hit || s.life <= 0) shots.splice(i, 1);
-    }
-    for (let i = blasts.length - 1; i >= 0; i--) if ((blasts[i].life -= dt * 3) <= 0) blasts.splice(i, 1);
-  }
-
-  /* ---------- Drohnen ---------- */
+  /* ---------- Drones ---------- */
 
   const drones = [];
 
@@ -434,25 +305,46 @@
       drones.push({ x: players[0].x, y: players[0].y - 2, tx: -1, ty: -1, cool: 0, fire: 0, phase: Math.random() * 6 });
     }
     drones.length = S.droneCount;
-    while (drills.length < S.drillCount) {
-      drills.push({ x: C.mountainLeft - 3, y: H - C.drillHeight / 2, lane: -1, from: 0, dir: 1, edge: null, spin: 0, gain: 0, wait: 0 });
-    }
-    drills.length = S.drillCount;
   }
 
-  // Nimmt den obersten Block einer nahen Spalte, lieber weiche als harte.
+  // droneSense = share of the drones that look for the best block
+  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
+
+  /* The topmost block within r that pays most per shot, flight does not count. Equal pay:
+     the highest block goes first. Deeper rock pays more, so without the droneStep limit
+     every seeker would dig a narrow shaft straight down. */
+  function bestDroneTarget(d, taken, r) {
+    const power = hitPower() * S.dronePower;
+    let best = 0, tx = -1, top = H;
+    for (let x = Math.max(0, Math.ceil(d.x - r)); x < W && x <= d.x + r; x++) {
+      const y = colTop[x], dist = Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y);
+      if (y >= H || dist > r || taken.has(x)) continue;
+      if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
+      const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
+      if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
+    }
+    return tx;
+  }
+
+  // Drones that are no seekers take the topmost block of a random nearby column, soft ones first.
   function pickDroneTarget(d) {
+    const taken = new Set();   // columns other drones are working on
+    for (const o of drones) if (o !== d) taken.add(o.tx);
     let best = Infinity;
     d.tx = -1;
+    // With many drones everything in sight may be taken: then seekers look further away
+    if (isSeeker(d)) for (let r = C.droneSight; d.tx < 0 && r < 2 * W; r *= 2) d.tx = bestDroneTarget(d, taken, r);
+    if (d.tx >= 0) { d.ty = colTop[d.tx]; return; }
     for (let n = 0; n < 14; n++) {
-      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 50), 0, W - 1);
-      if (colTop[x] >= H || drones.some(o => o !== d && o.tx === x)) continue;
+      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
+      if (colTop[x] >= H || taken.has(x)) continue;
       const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
       if (score < best) { best = score; d.tx = x; }
     }
-    if (d.tx < 0) {
+    if (d.tx < 0) {   // the nearest column, if possible one that is free
       for (let x = 0; x < W; x++) {
-        if (colTop[x] < H && Math.abs(x - d.x) < best) { best = Math.abs(x - d.x); d.tx = x; }
+        const way = Math.abs(x - d.x) + (taken.has(x) ? W : 0);
+        if (colTop[x] < H && way < best) { best = way; d.tx = x; }
       }
     }
     d.ty = d.tx < 0 ? -1 : colTop[d.tx];
@@ -466,7 +358,7 @@
     if (d.tx < 0) return;
     const gx = d.tx + 0.5, gy = d.ty - 1.6 + Math.sin(d.phase) * 0.12;
     const dx = gx - d.x, dy = gy - d.y, dist = Math.hypot(dx, dy);
-    const step = Math.min(dist, 7 * S.droneSpeed * dt);
+    const step = Math.min(dist, C.droneRange * S.droneSpeed * dt);
     if (dist > 1e-6) { d.x += dx / dist * step; d.y += dy / dist * step; }
     if (dist < 0.5 && d.cool <= 0) {
       d.cool += 1 / S.droneSpeed;
@@ -475,129 +367,7 @@
     }
   }
 
-  /* ---------- Maschinen: Bohrer, Geschütz, Satellit ---------- */
-
-  // Der Berg ist für die Bohrer in waagrechte Bahnen geteilt, 0 = ganz unten.
-  const lanes = [], drills = [];
-  const laneOf = y => Math.floor((H - 1 - y) / C.drillHeight);
-
-  function countLanes() {
-    lanes.length = 0;
-    for (let k = 0; k <= laneOf(0); k++) lanes.push({ left: 0, min: W, max: 0 });
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (!origin[y * W + x]) continue;
-      const l = lanes[laneOf(y)];
-      l.min = Math.min(l.min, x);
-      l.max = Math.max(l.max, x);
-      if (block[y * W + x]) l.left++;
-    }
-  }
-
-  // Maschinen melden ihren Ertrag gesammelt, sonst wäre alles voller Zahlen.
-  function report(m, gain, x, y, dt) {
-    m.gain += gain;
-    m.wait -= dt;
-    if (m.wait > 0 || m.gain <= 0) return;
-    floats.push({ x, y, text: '+' + short(m.gain), life: 1 });
-    m.gain = 0;
-    m.wait = 0.7;
-  }
-
-  const approach = (v, to, d) => Math.abs(to - v) <= d ? to : v + Math.sign(to - v) * d;
-
-  function updateDrill(d, dt) {
-    if (d.lane >= 0 && !lanes[d.lane].left) { d.from = d.lane; d.lane = -1; }
-    if (d.lane < 0) {
-      // Oberste Bahn, die noch Blöcke hat und in der kein anderer bohrt
-      let k = lanes.length - 1;
-      while (k >= 0 && (!lanes[k].left || drills.some(o => o !== d && o.lane === k))) k--;
-      if (k < 0) return;
-      // Aussen herum fahren: erst neben den Berg, dann auf die neue Höhe
-      const wide = lanes[Math.min(k, d.from)], right = d.x > (wide.min + wide.max) / 2;
-      d.lane = k;
-      d.dir = right ? -1 : 1;
-      d.edge = right ? wide.max + 4 : wide.min - 3;
-    }
-    const lane = lanes[d.lane], row = H - (d.lane + 1) * C.drillHeight, fast = 40 * dt;
-    if (d.edge !== null) {
-      const y = row + C.drillHeight / 2;
-      if (d.x !== d.edge && d.y !== y) d.x = approach(d.x, d.edge, fast);
-      else if (d.y !== y) d.y = approach(d.y, y, fast);
-      else d.edge = null;
-      return;
-    }
-    const front = Math.floor(d.x + d.dir * 2);
-    let gain = 0, busy = false;
-    for (let y = row; y < row + C.drillHeight; y++) {
-      if (!minable(front, y)) continue;
-      busy = true;
-      if (Math.random() < 0.15) burst(front + 0.5, y + 0.5, blockColor(y * W + front), 1);
-      gain += damage(front, y, hitPower() * S.drillPower * dt, FROM_DRILL);
-    }
-    d.spin += dt * (busy ? 14 : 4);
-    if (!busy) {
-      const outside = d.x < lane.min - 3 || d.x > lane.max + 4;
-      d.x += d.dir * (outside ? fast : C.drillSpeed * dt);
-      if (d.dir > 0 ? d.x > lane.max + 4 : d.x < lane.min - 3) d.dir = -d.dir;
-    }
-    report(d, gain, d.x, d.y - 2, dt);
-  }
-
-  const turret = { cool: 0, angle: -1.1, kick: 0 };
-
-  function updateTurret(dt) {
-    if (!S.turret) return;
-    turret.kick = Math.max(0, turret.kick - dt * 4);
-    turret.cool = Math.max(-dt, turret.cool - dt);
-    if (turret.cool > 0) return;
-    // Wertvollstes Ziel unter einigen zufälligen Spalten, das eine Granate auch zerbricht
-    const power = hitPower() * S.turret;
-    let tx = -1, best = 0;
-    for (let n = 0; n < 12; n++) {
-      const x = C.mountainLeft + Math.floor(Math.random() * (C.mountainRight - C.mountainLeft));
-      if (colTop[x] >= H) continue;
-      const i = colTop[x] * W + x, score = baseValue(i) * Math.min(1, power / hp[i]);
-      if (score > best) { best = score; tx = x; }
-    }
-    if (tx < 0) tx = colTop.findIndex(y => y < H);
-    if (tx < 0) return;
-    const x = C.turretX, y = H - 3, dx = tx + 0.5 - x, dy = colTop[tx] + 1 - y;
-    const time = 4 + Math.abs(dx) / 150, vy = dy / time - C.shellGravity * time / 2;
-    shots.push({ kind: 'turret', x, y, vx: dx / time, vy, life: time, source: FROM_TURRET });
-    turret.angle = Math.atan2(vy, dx / time);
-    turret.kick = 1;
-    turret.cool += 1 / S.turretRate;
-  }
-
-  const sat = { x: C.mountainPeakX, y: -10, dir: -1, end: 0, gain: 0, wait: 0 };   // end = Zeile, bis zu der der Strahl reicht
-
-  const satFloor = new Map();   // Spalte im Strahl -> Zeile, bis zu der dieser Überflug brennt
-
-  function updateSatellite(dt) {
-    if (!S.satellite) return;
-    const from = Math.round(sat.x - S.satWidth / 2), power = hitPower() * S.satellite * dt;
-    let gain = 0;
-    sat.end = 0;
-    for (const x of satFloor.keys()) if (x < from || x >= from + S.satWidth) satFloor.delete(x);
-    for (let x = from; x < from + S.satWidth; x++) {
-      if (x < 0 || x >= W) continue;
-      const top = colTop[x];
-      if (top >= H) continue;
-      if (!satFloor.has(x)) satFloor.set(x, Math.min(H, top + C.satDepth));
-      sat.end = Math.max(sat.end, satFloor.get(x));
-      for (let y = top; y < satFloor.get(x); y++) {
-        if (!block[y * W + x]) continue;
-        gain += damage(x, y, power, FROM_SATELLITE);
-      }
-    }
-    // Über leere Spalten schnell hinweg
-    sat.x += sat.dir * (sat.end ? C.satSpeed : 60) * dt;
-    if (sat.x < C.mountainLeft) sat.dir = 1;
-    if (sat.x > C.mountainRight) sat.dir = -1;
-    report(sat, gain, sat.x, sat.end - 4, dt);
-  }
-
-  /* ---------- Effekte ---------- */
+  /* ---------- Effects ---------- */
 
   const bits = [], floats = [];
 
@@ -621,10 +391,10 @@
     if (floats.length > 40) floats.splice(0, floats.length - 40);
   }
 
-  /* ---------- Farben ---------- */
+  /* ---------- Colours ---------- */
 
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
-  const ORE = '#6fe0e4', INK = '#16242f';
+  const ORE = '#6fe0e4', SEEKER = '#ff3030', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
   const SHADES = [0.94, 0.98, 1.02, 1.07];
   const PALETTE = LAYERS.map(l => ({
@@ -636,7 +406,7 @@
   const paletteOf = i => snow[i] ? SNOW : PALETTE[origin[i] - 1];
   const blockColor = i => ore[i] ? ORE : paletteOf(i).fill[2];
 
-  /* ---------- Kamera: ein Bild, solange beide hineinpassen, sonst geteilt ---------- */
+  /* ---------- Camera: one view while both players fit in, otherwise split ---------- */
 
   const canvas = $('view'), ctx = canvas.getContext('2d', { alpha: false });
   let vw = 1, vh = 1, dpr = 1;
@@ -649,7 +419,7 @@
   }
   new ResizeObserver(resize).observe(canvas);
 
-  const floorCam = (y, s) => Math.min(y, H + 4 - vh / s / 2);   // nicht unter den Boden schauen
+  const floorCam = (y, s) => Math.min(y, H + 4 - vh / s / 2);   // do not look below the ground
 
   function updateCamera(dt) {
     const [a, b] = players;
@@ -663,9 +433,9 @@
       mx = (a.x + b.x) / 2;
       my = (a.y + b.y) / 2;
       const fit = Math.min(vw * 0.55 / Math.max(dx, 1), vh * 0.55 / Math.max(dy, 1));
-      const shopping = isOpen('shop');   // dann immer geteilt: eine Hälfte Shop, eine zum Weiterspielen
+      const shopping = isOpen('shop');   // always split then: one half for the shop, one to keep playing
       if (cam.split) {
-        // Sofort zusammen, sobald beide ins Bild passen. 4 % Abstand verhindern Flackern an der Grenze.
+        // Merge at once when both fit again. The 4 % gap prevents flickering at the limit.
         if (!shopping && fit > sMin * 1.04) cam.split = false;
       } else if (shopping || fit < sMin) {
         cam.split = true;
@@ -686,7 +456,7 @@
     cam.ready = true;
   }
 
-  /* ---------- Zeichnen ---------- */
+  /* ---------- Drawing ---------- */
 
   function render() {
     const s = cam.s;
@@ -707,13 +477,13 @@
     ctx.globalAlpha = 1;
   }
 
-  // Bildhälfte leuchtet vom Rand her in der Farbe ihres Spielers
+  // Each half glows from its edge in the colour of its player
   function drawGlow(left, width, color, strength) {
     const cx = left + width / 2, cy = vh / 2;
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(width, vh) / 2);
     g.addColorStop(0.55, color + '00');
     g.addColorStop(1, color + '58');
-    ctx.globalAlpha = strength * strength * (3 - 2 * strength);   // weich ausblenden
+    ctx.globalAlpha = strength * strength * (3 - 2 * strength);   // fade out smoothly
     ctx.fillStyle = g;
     ctx.fillRect(left, 0, width, vh);
     ctx.globalAlpha = 1;
@@ -772,8 +542,6 @@
     }
 
     drawShop(ox, oy, s);
-    if (S.turret) drawTurret(ox, oy, s);
-    for (const d of drills) drawDrill(d, ox, oy, s);
 
     if (teamActive()) {
       const [a, b] = players;
@@ -793,19 +561,7 @@
       ctx.fillStyle = b.color;
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
-    for (const p of players) if (p.beam) drawBeam(p, ox, oy, s);
     for (const p of players) drawPlayer(p, ox, oy, s);
-    for (const q of shots) drawShot(q, ox, oy, s);
-    if (S.satellite) drawSatellite(ox, oy, s);
-    for (const b of blasts) {
-      ctx.globalAlpha = b.life * 0.8;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = s * 0.5 * b.life;
-      ctx.beginPath();
-      ctx.arc(ox + b.x * s, oy + b.y * s, b.r * s * (1 - b.life * b.life * 0.7), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
 
     ctx.textAlign = 'center';
     ctx.font = `600 ${Math.round(s * 0.5)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
@@ -822,7 +578,7 @@
     ctx.restore();
   }
 
-  // Kiosk am Startpunkt: 4 Blöcke breit, steht auf dem Boden
+  // Stand at the start: 4 blocks wide, on the ground
   function drawShop(ox, oy, s) {
     const box = (x, y, w, h, color) => {
       ctx.fillStyle = color;
@@ -863,7 +619,7 @@
     ctx.translate(x, y);
     if (!p.active) ctx.globalAlpha = 0.45;
 
-    // Jetpack auf dem Rücken, Flamme in kühler Farbe
+    // Jetpack on the back, with a cool-coloured flame
     if (S.jetpack > 0) {
       const side = -p.face;
       ctx.fillStyle = INK;
@@ -881,7 +637,7 @@
       }
     }
 
-    // Körper: streckt sich beim Springen, Füsse bleiben am Boden
+    // Body: stretches while jumping, the feet stay on the ground
     const stretch = clamp(Math.abs(p.vy) * 0.008, 0, 0.14);
     const w = PW * s * (1 - stretch), h = PH * s * (1 + stretch), bottom = HH * s;
     ctx.fillStyle = p.color;
@@ -889,13 +645,13 @@
     ctx.roundRect(-w / 2, bottom - h, w, h, s * 0.16);
     ctx.fill();
 
-    // Augen schauen in die Arbeitsrichtung
+    // Eyes look where the work is
     const lookX = (p.target ? p.aim[0] : p.face) * s * 0.1, lookY = p.target ? p.aim[1] * s * 0.09 : 0;
     ctx.fillStyle = INK;
     const e = s * 0.11;
     for (const side of [-1, 1]) ctx.fillRect(lookX + side * s * 0.12 - e / 2, -s * 0.14 + lookY - e / 2, e, e * 1.5);
 
-    // Tankanzeige über dem Kopf, solange der Tank nicht voll ist. Blass = leergeflogen, lädt erst auf.
+    // Tank gauge above the head while it is not full. Pale = ran dry, refilling.
     if (S.jetpack > 0 && p.fuel < 1) {
       ctx.fillStyle = INK;
       ctx.fillRect(-s * 0.49, -s * 0.94, s * 0.98, s * 0.18);
@@ -903,31 +659,7 @@
       ctx.fillRect(-s * 0.45, -s * 0.9, s * 0.9 * p.fuel, s * 0.1);
     }
 
-    // Nachladebalken über dem Kopf
-    const device = deviceOf(p);
-    if (device && device.cooldown && p.loads[device.id] > 0) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-s * 0.45, -s * 0.72, s * 0.9, s * 0.12);
-      ctx.fillStyle = INK;
-      ctx.fillRect(-s * 0.45, -s * 0.72, s * 0.9 * (1 - p.loads[device.id] / device.cooldown), s * 0.12);
-    }
-
-    // Kanone und Laser ersetzen kurz das Werkzeug in der Hand
-    if (p.armed > 0 && device && device.id !== 'dynamite') {
-      ctx.translate(0, s * 0.1);
-      ctx.rotate(Math.atan2(p.fireDir[1], p.fireDir[0]));
-      const thick = device.id === 'cannon' ? 0.36 : 0.22;
-      ctx.fillStyle = INK;
-      ctx.beginPath();
-      ctx.roundRect(s * 0.05, -s * thick / 2, s * 0.68, s * thick, s * 0.07);
-      ctx.fill();
-      ctx.fillStyle = ORE;
-      ctx.fillRect(s * 0.55, -s * thick / 2, s * 0.08, s * thick);
-      ctx.restore();
-      return;
-    }
-
-    // Werkzeug schwingt um die Hand
+    // The tool swings around the hand
     const tool = TOOLS[level.toolPower], flip = p.aim[0] < 0 ? -1 : p.aim[0] > 0 ? 1 : p.face;
     const base = p.aim[1] > 0 ? 1.5 : p.aim[1] < 0 ? -0.9 : 0.35;
     ctx.scale(flip, 1);
@@ -960,35 +692,6 @@
     ctx.restore();
   }
 
-  function drawBeam(p, ox, oy, s) {
-    const x = ox + p.x * s, y = oy + (p.y + 0.1) * s, [dx, dy] = p.beam.dir, len = p.beam.len * s;
-    ctx.lineCap = 'round';
-    for (const [color, w] of [[ORE, 0.34 + Math.random() * 0.1], ['#ffffff', 0.14]]) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = s * w;
-      ctx.beginPath();
-      ctx.moveTo(x + dx * s * 0.6, y + dy * s * 0.6);
-      ctx.lineTo(x + dx * len, y + dy * len);
-      ctx.stroke();
-    }
-  }
-
-  function drawShot(q, ox, oy, s) {
-    const x = ox + q.x * s, y = oy + q.y * s;
-    ctx.fillStyle = INK;
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = s * 0.07;
-    ctx.beginPath();
-    if (q.kind !== 'dynamite') ctx.arc(x, y, s * (q.kind === 'turret' ? 0.45 : 0.2), 0, Math.PI * 2);
-    else ctx.roundRect(x - s * 0.13, y - s * 0.3, s * 0.26, s * 0.46, s * 0.06);
-    ctx.stroke();
-    ctx.fill();
-    if (q.kind === 'dynamite' && Math.floor(q.life * 10) % 2) {
-      ctx.fillStyle = ORE;
-      ctx.fillRect(x - s * 0.08, y - s * 0.46, s * 0.16, s * 0.16);
-    }
-  }
-
   function drawDrone(d, ox, oy, s) {
     const x = ox + d.x * s, y = oy + d.y * s;
     if (d.fire > 0 && d.tx >= 0) {
@@ -1006,90 +709,11 @@
     ctx.roundRect(x - s * 0.26, y - s * 0.12, s * 0.52, s * 0.24, s * 0.08);
     ctx.fill();
     ctx.fillRect(x - s * 0.4, y - s * 0.2, s * 0.8, s * 0.05);
-    ctx.fillStyle = ORE;
-    ctx.fillRect(x - s * 0.05, y - s * 0.05, s * 0.1, s * 0.1);
+    ctx.fillStyle = isSeeker(d) ? SEEKER : ORE;
+    ctx.fillRect(x - s * 0.06, y - s * 0.06, s * 0.12, s * 0.12);
   }
 
-  function drawDrill(d, ox, oy, s) {
-    ctx.save();
-    ctx.translate(ox + d.x * s, oy + d.y * s);
-    ctx.scale(d.dir * s, s);
-    // Ketten, Gehäuse, Fenster
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.roundRect(-2, 0.75, 2.7, 0.7, 0.35);
-    ctx.fill();
-    ctx.fillStyle = '#eef3f6';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 0.14;
-    ctx.beginPath();
-    ctx.roundRect(-1.9, -1.2, 2.5, 2.05, 0.3);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = INK;
-    ctx.fillRect(-0.7, -0.8, 0.8, 0.6);
-    // Bohrkopf mit laufenden Rillen
-    ctx.beginPath();
-    ctx.moveTo(0.65, -1.4);
-    ctx.lineTo(2.05, 0);
-    ctx.lineTo(0.65, 1.4);
-    ctx.fill();
-    ctx.strokeStyle = ORE;
-    for (let n = 0; n < 3; n++) {
-      const t = (n / 3 + d.spin / 6) % 1, half = 1.4 * (1 - t);
-      ctx.beginPath();
-      ctx.moveTo(0.65 + 1.4 * t, -half);
-      ctx.lineTo(0.65 + 1.4 * t * 0.8, half);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawTurret(ox, oy, s) {
-    ctx.save();
-    ctx.translate(ox + C.turretX * s, oy + H * s);
-    ctx.scale(s, s);
-    ctx.fillStyle = INK;
-    ctx.save();
-    ctx.translate(0, -1.6);
-    ctx.rotate(turret.angle);
-    ctx.fillRect(-0.3 - turret.kick * 0.5, -0.42, 3, 0.84);
-    ctx.fillStyle = ORE;
-    ctx.fillRect(2.2 - turret.kick * 0.5, -0.42, 0.2, 0.84);
-    ctx.restore();
-    ctx.fillStyle = '#52677a';
-    ctx.beginPath();
-    ctx.arc(0, -1.3, 1.05, Math.PI, 0);
-    ctx.fill();
-    ctx.fillRect(-1.05, -1.32, 2.1, 0.7);
-    ctx.fillStyle = INK;
-    ctx.fillRect(-1.6, -0.65, 3.2, 0.65);
-    ctx.restore();
-  }
-
-  function drawSatellite(ox, oy, s) {
-    const x = ox + sat.x * s, y = oy + sat.y * s, w = S.satWidth * s;
-    if (sat.end) {
-      const end = oy + sat.end * s;
-      ctx.fillStyle = ORE;
-      ctx.globalAlpha = 0.35 + Math.random() * 0.1;
-      ctx.fillRect(x - w / 2, y, w, end - y);
-      ctx.fillStyle = '#ffffff';
-      ctx.globalAlpha = 0.75;
-      ctx.fillRect(x - w * 0.2, y, w * 0.4, end - y);
-      ctx.globalAlpha = 1;
-    }
-    ctx.fillStyle = '#52677a';
-    ctx.fillRect(x - s * 5, y - s * 0.9, s * 3, s * 1.4);
-    ctx.fillRect(x + s * 2, y - s * 0.9, s * 3, s * 1.4);
-    ctx.fillStyle = INK;
-    ctx.fillRect(x - s * 2, y - s * 0.3, s * 4, s * 0.2);
-    ctx.fillRect(x - s * 1.2, y - s * 1.2, s * 2.4, s * 2);
-    ctx.fillStyle = ORE;
-    ctx.fillRect(x - s * 0.5, y + s * 0.8, s, s * 0.4);
-  }
-
-  /* ---------- Übersichtskarte ---------- */
+  /* ---------- Maps ---------- */
 
   const map = $('map'), mapCtx = map.getContext('2d');
   const MAP_TOP = 8;
@@ -1098,41 +722,31 @@
   map.height = mapLayer.height = H - MAP_TOP;
   const mapLayerCtx = mapLayer.getContext('2d');
 
-  function paintMap(i) {
-    const x = i % W, y = (i / W | 0) - MAP_TOP;
-    mapLayerCtx.fillStyle = block[i] ? (ore[i] ? ORE : paletteOf(i).fill[1]) : '#dbe4ea';
-    mapLayerCtx.fillRect(x, y, 1, 1);
+  const GONE = '#dbe4ea';
+  function paintBlock(g, i, gone) {
+    g.fillStyle = gone ? GONE : ore[i] ? ORE : paletteOf(i).fill[1];
+    g.fillRect(i % W, (i / W | 0) - MAP_TOP, 1, 1);
   }
+  const paintMap = i => paintBlock(mapLayerCtx, i, !block[i]);
   function paintWholeMap() {
     mapLayerCtx.clearRect(0, 0, W, H);
     for (let i = 0; i < W * H; i++) if (origin[i]) paintMap(i);
-  }
-  // Maschinen auf beiden Karten. X und Y rechnen Blöcke in Kartenpunkte um.
-  function drawMachines(g, X, Y, size) {
-    if (S.satellite && sat.end) {
-      g.fillStyle = ORE;
-      g.fillRect(X(sat.x) - size * 0.3, 0, size * 0.6, Y(sat.end));
-    }
-    g.fillStyle = INK;
-    if (S.turret) g.fillRect(X(C.turretX) - size * 0.4, Y(H) - size * 0.8, size * 0.8, size * 0.8);
-    for (const d of drills) g.fillRect(X(d.x) - size * 0.6, Y(d.y) - size * 0.35, size * 1.2, size * 0.7);
   }
   function drawMap() {
     mapCtx.clearRect(0, 0, W, H);
     mapCtx.drawImage(mapLayer, 0, 0);
     mapCtx.fillStyle = INK;
-    const z = W / 52;   // Markierungen bleiben bei jeder Berggrösse gleich gross
-    mapCtx.fillRect(C.shopX - z / 2, H - MAP_TOP - z * 0.75, z, z * 0.75);
-    drawMachines(mapCtx, x => x, y => y - MAP_TOP, z * 0.6);
-    for (const d of drones) mapCtx.fillRect(d.x - z / 8, d.y - MAP_TOP - z / 8, z / 4, z / 4);
+    const shop = W / 52, z = W / 80;   // marker sizes, independent of the mountain size
+    mapCtx.fillRect(C.shopX - shop / 2, H - MAP_TOP - shop * 0.75, shop, shop * 0.75);
+    for (const d of drones) mapCtx.fillRect(d.x - z / 5, d.y - MAP_TOP - z / 5, z / 2.5, z / 2.5);
     for (const p of players) {
       if (!p.active) continue;
       mapCtx.fillStyle = p.color;
-      mapCtx.fillRect(p.x - z / 2, p.y - MAP_TOP - z * 0.9, z, z);
+      mapCtx.fillRect(p.x - z / 2, p.y - MAP_TOP - z * 0.8, z, z);
     }
   }
 
-  // Dieselbe Karte, so gross wie der Bildschirm es zulässt
+  // The same map in full size. mapView = zoom (1 = whole mountain) and centre in map pixels.
   const bigMap = $('bigMap'), bigCtx = bigMap.getContext('2d');
 
   function fitCanvas(c) {
@@ -1140,16 +754,64 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     return [w, h];
   }
+  const MAP_ROWS = H - MAP_TOP + 6;   // including some ground
+  const mapView = { zoom: 1, x: W / 2, y: MAP_ROWS / 2 };
+
+  function mapScale() {
+    const [w, h] = fitCanvas(bigMap);
+    let fit = Math.min(w / W, h / MAP_ROWS);
+    if (fit >= 2) fit = Math.floor(fit);
+    const most = Math.max(1, C.mapMaxBlock * dpr / fit);
+    mapView.zoom = clamp(mapView.zoom, 1, most);
+    return { w, h, s: fit * mapView.zoom, most };
+  }
+  function clampMapView({ w, h, s }) {
+    const limit = (v, size, seen) => seen >= size ? size / 2 : clamp(v, seen / 2, size - seen / 2);
+    mapView.x = limit(mapView.x, W, w / s);
+    mapView.y = limit(mapView.y, MAP_ROWS, h / s);
+  }
+  // Zooms around a point of the canvas, so that the block under it stays there
+  function zoomMap(factor, px = bigMap.width / 2, py = bigMap.height / 2) {
+    const a = mapScale(), dx = px - a.w / 2, dy = py - a.h / 2;
+    mapView.zoom *= factor;
+    const b = mapScale();
+    mapView.x += dx / a.s - dx / b.s;
+    mapView.y += dy / a.s - dy / b.s;
+    clampMapView(b);
+  }
+
+  bigMap.addEventListener('wheel', e => {
+    e.preventDefault();
+    const delta = e.deltaY * (e.deltaMode ? 33 : 1);
+    zoomMap(Math.exp(-clamp(delta, -300, 300) * 0.002), e.offsetX * dpr, e.offsetY * dpr);
+  }, { passive: false });
+  bigMap.addEventListener('pointerdown', e => bigMap.setPointerCapture(e.pointerId));
+  bigMap.addEventListener('pointermove', e => {
+    if (!bigMap.hasPointerCapture(e.pointerId)) return;
+    const { s } = mapScale();
+    mapView.x -= e.movementX * dpr / s;
+    mapView.y -= e.movementY * dpr / s;
+  });
+  for (const [id, factor] of [['zoomIn', 1.6], ['zoomOut', 1 / 1.6], ['zoomAll', 0]]) {
+    $(id).addEventListener('click', e => {
+      zoomMap(factor);
+      if (e.detail) $(id).blur();
+    });
+  }
+
   function drawBigMap() {
-    const [w, h] = fitCanvas(bigMap), mh = H - MAP_TOP, g = bigCtx;
-    let s = Math.min(w / W, h / (mh + 6));
-    if (s >= 2) s = Math.floor(s);
-    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - (mh + 6) * s) / 2);
+    const scale = mapScale(), { w, h, s, most } = scale, g = bigCtx;
+    clampMapView(scale);
+    const ox = Math.round(w / 2 - mapView.x * s), oy = Math.round(h / 2 - mapView.y * s), ground = oy + (H - MAP_TOP) * s;
+    bigMap.classList.toggle('zoomed', mapView.zoom > 1);
+    $('zoomOut').disabled = $('zoomAll').disabled = mapView.zoom <= 1;
+    $('zoomIn').disabled = mapView.zoom >= most;
+
     g.clearRect(0, 0, w, h);
     g.imageSmoothingEnabled = false;
-    g.drawImage(mapLayer, ox, oy, W * s, mh * s);
+    g.drawImage(mapLayer, ox, oy, W * s, (H - MAP_TOP) * s);
     g.fillStyle = GROUND;
-    g.fillRect(0, oy + mh * s, w, 6 * s);
+    g.fillRect(0, ground, w, 6 * s);
 
     const X = x => ox + x * s, Y = y => oy + (y - MAP_TOP) * s;
     g.fillStyle = INK;
@@ -1158,23 +820,22 @@
     g.textAlign = 'center';
     g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
     g.fillText('Shop', X(C.shopX), Y(H - 3.5) - 7 * dpr);
-    const z = Math.max(2 * s, 3 * dpr);
-    drawMachines(g, X, Y, z * 2);
+    const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
-    for (const p of players) {
-      if (!p.active) continue;
-      const pw = Math.max(PW * s, 13 * dpr), ph = pw * 1.25, foot = Y(p.y + HH);
-      g.beginPath();
-      g.roundRect(X(p.x) - pw / 2, foot - ph, pw, ph, pw * 0.22);
-      g.lineWidth = 4 * dpr;
-      g.strokeStyle = INK;
-      g.stroke();
-      g.fillStyle = p.color;
-      g.fill();
-    }
+    for (const p of players) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
+  }
+  function markPlayer(g, x, foot, s, color) {
+    const w = Math.max(PW * s, 6 * dpr), h = w * 1.25;
+    g.beginPath();
+    g.roundRect(x - w / 2, foot - h, w, h, w * 0.22);
+    g.lineWidth = 2.5 * dpr;
+    g.strokeStyle = INK;
+    g.stroke();
+    g.fillStyle = color;
+    g.fill();
   }
   function buildLayerLegend() {
-    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ['Erz', ORE], ['Abgetragen', '#dbe4ea']];
+    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ['Erz', ORE], ['Abgetragen', GONE]];
     for (const [name, color] of entries) {
       const li = document.createElement('li'), key = document.createElement('i');
       key.style.background = color;
@@ -1183,18 +844,91 @@
     }
   }
 
-  /* ---------- Einnahmen-Graph ---------- */
+  /* ---------- Time-lapse of the whole game ---------- */
+
+  // Player positions, one point every trail.step seconds: [x1, y1, x2, y2], null = not playing.
+  // Older saves start recording later, at the play time trail.from.
+  const trail = { from: 0, step: C.trailStep, points: [] };
+
+  function recordTrail() {
+    if (playTime < trail.from + trail.points.length * trail.step) return;
+    trail.points.push(players.flatMap(p => p.active ? [Math.round(p.x), Math.round(p.y)] : [null, null]));
+    if (trail.points.length < C.trailMax) return;
+    trail.points = trail.points.filter((_, i) => i % 2 === 0);
+    trail.step *= 2;
+  }
+  // Where player k was at play time t, or null
+  function trailAt(k, t) {
+    const at = (t - trail.from) / trail.step, i = Math.floor(at);
+    const a = trail.points[i], b = trail.points[i + 1] || a;
+    if (!a || a[k * 2] === null) return null;
+    const part = b[k * 2] === null ? 0 : at - i;
+    return [lerp(a[k * 2], b[k * 2], part), lerp(a[k * 2 + 1], b[k * 2 + 1], part)];
+  }
+
+  const replayMap = $('replayMap'), replayCtx = replayMap.getContext('2d');
+  const replayLayer = document.createElement('canvas');
+  replayLayer.width = W;
+  replayLayer.height = H - MAP_TOP;
+  const replayLayerCtx = replayLayer.getContext('2d');
+  const replay = { order: [], end: 0, done: 0, part: 0 };   // order = blocks as they broke, done = already shown
+
+  function startReplay() {
+    replay.order = [];
+    replayLayerCtx.clearRect(0, 0, W, H);
+    for (let i = 0; i < W * H; i++) {
+      if (!origin[i]) continue;
+      if (minedAt[i]) replay.order.push(i);
+      paintBlock(replayLayerCtx, i, !block[i] && !minedAt[i]);   // unknown time: missing from the start
+    }
+    replay.order.sort((a, b) => minedAt[a] - minedAt[b]);
+    if (!replay.order.length) return;
+    replay.end = minedAt[replay.order[replay.order.length - 1]];
+    replay.done = replay.part = 0;
+    showWindow('replay');
+  }
+
+  /* Half of the speed follows the play time, half the number of blocks. That way
+     neither the slow start nor a long break gets boring. */
+  function updateReplay(dt) {
+    const { order, end } = replay, n = order.length;
+    replay.part = Math.min(1, replay.part + dt / C.replaySeconds);
+    const due = i => (minedAt[order[i]] / end + (i + 1) / n) / 2;
+    while (replay.done < n && due(replay.done) <= replay.part + 1e-9) paintBlock(replayLayerCtx, order[replay.done++], true);
+
+    const before = replay.done ? minedAt[order[replay.done - 1]] : 0, after = replay.done < n ? minedAt[order[replay.done]] : end;
+    const t = clamp(end * (2 * replay.part - replay.done / n), before, after);
+    const [w, h] = fitCanvas(replayMap), g = replayCtx, s = Math.min(w / W, h / MAP_ROWS);
+    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - MAP_ROWS * s) / 2), ground = oy + (H - MAP_TOP) * s;
+    g.clearRect(0, 0, w, h);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(replayLayer, ox, oy, W * s, (H - MAP_TOP) * s);
+    g.fillStyle = GROUND;
+    g.fillRect(0, ground, w, 6 * s);
+    players.forEach((p, k) => {
+      const at = trailAt(k, t);
+      if (at) markPlayer(g, ox + at[0] * s, oy + (at[1] + HH - MAP_TOP) * s, s, p.color);
+    });
+
+    const gone = totalBlocks - n + replay.done;
+    setText($('replayClock'), clock(t));
+    setText($('replayShare'), Math.floor(gone / totalBlocks * 100) + ' % abgetragen');
+    $('replayBar').style.setProperty('--part', replay.part);
+  }
+  for (const id of ['replayButton', 'replayAgain']) {
+    $(id).addEventListener('click', e => {
+      startReplay();
+      if (e.detail) $(id).blur();
+    });
+  }
+
+  /* ---------- Income chart ---------- */
 
   const chart = $('chart'), chartCtx = chart.getContext('2d');
   const PLOT = { left: 58, right: 6, top: 12, bottom: 26 };
   let range = 'recent', hoverX = null;
 
-  const clock = t => {
-    t = Math.max(0, Math.round(t));
-    const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
-  };
-  // Runde Achsenschritte: 1, 2, 5, 10, 20 ...
+  // Round axis steps: 1, 2, 5, 10, 20 ...
   function niceStep(max) {
     const raw = max / 4, p = 10 ** Math.floor(Math.log10(raw));
     return [1, 2, 5, 10].find(f => f * p >= raw) * p;
@@ -1214,7 +948,7 @@
       th.append(name);
       tr.append(th, sum, share);
       $('incomeRows').append(tr);
-      cells.push([sum, share, tr]);
+      cells.push([sum, share]);
     }
   }
 
@@ -1225,7 +959,6 @@
     [...sums, total].forEach((v, k) => {
       setText(cells[k][0], short(v));
       setText(cells[k][1], total ? pct(v / total) : '0 %');
-      cells[k][2].hidden = k >= FROM_DRILL && k < SOURCES.length && !v;   // Maschinen erst zeigen, wenn es sie gibt
     });
 
     const g = chartCtx;
@@ -1301,9 +1034,7 @@
     const head = document.createElement('p');
     head.textContent = `${clock(start)} bis ${clock(start + step)}`;
     tip.append(head);
-    for (let k = SOURCES.length - 1; k >= 0; k--) {
-      if (k < FROM_DRILL || row[k]) line(row[k], SOURCES[k].name, SOURCES[k].color);
-    }
+    for (let k = SOURCES.length - 1; k >= 0; k--) line(row[k], SOURCES[k].name, SOURCES[k].color);
     line(row.reduce((a, v) => a + v, 0), 'Zusammen');
     tip.hidden = false;
     tip.style.left = (x + tip.offsetWidth + 18 > w ? x - tip.offsetWidth - 14 : x + 14) + 'px';
@@ -1320,56 +1051,115 @@
     });
   }
 
-  /* ---------- Anzeigen und Shop ---------- */
+  /* ---------- Panels and shop ---------- */
 
-  function short(n) {
-    if (n < 1000) return num(n, n < 10 ? 1 : 0);
-    const units = ['K', 'M', 'B', 'T', 'Qa', 'Qi'];
-    let u = -1;
-    while (n >= 1000 && u < units.length - 1) { n /= 1000; u++; }
-    return num(n, n < 100 ? 1 : 0) + ' ' + units[u];
+  // The shop is a skill tree: position (at), connections (needs) and icons come from config.js.
+  const SVG = 'http://www.w3.org/2000/svg';
+  const nodes = [];
+  let shown = UPGRADES[0];   // upgrade explained below the tree
+
+  function svg(tag, attributes, parent) {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
+    parent.append(el);
+    return el;
   }
+  function buildTree() {
+    const tree = $('tree');
+    const cols = Math.max(...UPGRADES.map(u => u.at[0])) + 1, lines = Math.max(...UPGRADES.map(u => u.at[1])) + 1;
+    tree.style.setProperty('--cols', cols);
+    tree.style.setProperty('--rows', lines);
+    const links = svg('svg', { class: 'links', viewBox: `0 0 ${cols} ${lines}`, preserveAspectRatio: 'none' }, tree);
 
-  const rows = [];
-  function buildShop() {
-    let group = null, box;
     for (const u of UPGRADES) {
-      if (u.group !== group) {
-        group = u.group;
-        box = document.createElement('section');
-        const h = document.createElement('h2');
-        h.textContent = group;
-        box.append(h);
-        $('upgrades').append(box);
-      }
+      const [x, y] = u.at, parent = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
+      const link = parent && svg('line', { x1: parent.at[0] + 0.5, y1: parent.at[1] + 0.5, x2: x + 0.5, y2: y + 0.5 }, links);
+
       const el = document.createElement('button');
       el.type = 'button';
-      el.className = 'up';
-      el.title = u.info;
-      const [name, val, cost] = ['name', 'val', 'cost'].map(c => {
+      el.className = 'node';
+      el.style.gridArea = `${y + 1} / ${x + 1}`;
+      const [tile, name, cost] = ['tile', 'name', 'cost'].map(c => {
         const span = document.createElement('span');
         span.className = c;
         el.append(span);
         return span;
       });
+      svg('path', { d: u.icon }, svg('svg', { viewBox: '0 0 24 24' }, tile));
       name.textContent = u.name;
+      const show = () => { if (shown !== u) { shown = u; updatePanel(); } };
+      el.addEventListener('pointerenter', show);
+      el.addEventListener('focus', show);
       el.addEventListener('click', e => {
-        buy(u);
+        shown = u;
+        if (!buy(u)) updatePanel();
         if (e.detail) el.blur();
       });
-      box.append(el);
-      rows.push({ u, el, val, cost });
+      tree.append(el);
+      nodes.push({ u, el, cost, link });
     }
   }
 
+  // Selects the nearest upgrade in that direction. Upgrades connected by a line come first.
+  function shopKey(key, repeat) {
+    if (key === 'buy') { buy(shown); return; }   // holding the key keeps buying
+    if (repeat) return;
+    const [dx, dy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[key];
+    const linked = u => (u.needs && u.needs[0] === shown.id) || (shown.needs && shown.needs[0] === u.id);
+    let best = null, least = Infinity;
+    for (const { u, el } of nodes) {
+      const x = u.at[0] - shown.at[0], y = u.at[1] - shown.at[1];
+      const ahead = x * dx + y * dy, aside = Math.abs(x * dy) + Math.abs(y * dx);
+      if (ahead <= 0 || aside > ahead) continue;
+      const way = ahead + 2 * aside - (linked(u) ? 1.5 : 0);
+      if (way < least) { least = way; best = { u, el }; }
+    }
+    if (!best) return;
+    document.activeElement.blur();
+    shown = best.u;
+    best.el.scrollIntoView({ block: 'nearest' });
+    updatePanel();
+  }
+
+  // Colours and prices in the tree, text below it. Returns whether anything is affordable.
+  function updateTree() {
+    let any = false;
+    for (const { u, el, cost, link } of nodes) {
+      const l = level[u.id], open = unlocked(u), max = l >= u.max, price = costOf(u), can = open && !max && canAfford(price);
+      any = any || can;
+      setText(cost, max ? 'Max' : open ? short(price) : 'gesperrt');
+      el.classList.toggle('can', can);
+      el.classList.toggle('max', max);
+      el.classList.toggle('locked', !open);
+      el.classList.toggle('shown', u === shown);
+      el.setAttribute('aria-disabled', String(!can));
+      el.style.setProperty('--level', (l / u.max).toFixed(3));
+      if (link) link.classList.toggle('open', open);
+    }
+    const u = shown, l = level[u.id], max = l >= u.max, now = u.show(u.value(l), l);
+    setText($('upName'), u.name);
+    setText($('upLevel'), `Stufe ${l} von ${u.max}`);
+    setText($('upInfo'), u.info);
+    setText($('upValue'), max ? now : now + ' → ' + u.show(u.value(l + 1), l + 1));
+    const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
+    setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
+    setText($('upKey'), buyer === players[0] ? 'Leertaste' : 'Enter');
+    $('upKey').hidden = max || !unlocked(u) || !canAfford(costOf(u));
+    return any;
+  }
+  $('maxAll').addEventListener('click', e => {
+    maxAll();
+    if (e.detail) $('maxAll').blur();
+  });
+
   const shopDistance = p => Math.hypot(p.x - C.shopX, p.y - H);
   const atShop = p => p.active && shopDistance(p) <= C.shopRadius;
-  // Mit "Shop überall" ist der Ort egal.
+  // With "Shop überall" the place does not matter.
   const canShop = p => p.active && (S.shopAnywhere > 0 || atShop(p));
-  let buyer = players[0];   // kauft gerade ein (für beide), der Shop liegt auf seiner Bildhälfte
+  let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
-  // Höchstens ein Fenster ist offen. Nur das Menü hält das Spiel an.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton' };
+  // At most one window is open. Only the menu pauses the game.
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1379,12 +1169,13 @@
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
     }
     if (id === 'menu') releaseKeys();
+    if (id === 'shop') buyer.left = buyer.right = buyer.up = buyer.down = false;   // the keys belong to the skill tree now
     disarmReset();
     if (id) updatePanel();
   }
   const toggleWindow = id => showWindow(isOpen(id) ? null : id);
 
-  // Öffnet den Shop für p. Kann p gerade nicht einkaufen, dann für den Mitspieler.
+  // Opens the shop for p, or for the other player if p cannot shop right now.
   function toggleShop(p) {
     const who = [p, ...players].find(canShop), again = isOpen('shop') && who === buyer;
     if (who) buyer = who;
@@ -1394,8 +1185,12 @@
     const two = players[1].active, i = players.indexOf(buyer);
     $('shop').classList.toggle('half', two);
     $('shop').classList.toggle('left', two && i === cam.left);
-    $('shopHead').hidden = !two;
+    $('shopWho').hidden = $('shopColor').hidden = $('shopMoney').hidden = $('shopClose').hidden = !two;
+    $('shopHead').hidden = !two && !cheat;
+    $('maxAll').hidden = !cheat;
+    $('maxAll').disabled = UPGRADES.every(u => level[u.id] >= u.max);
     $('shopColor').className = 'p' + (i + 1);
+    setText($('shopExit'), i ? '+' : 'E');
     setText($('shopWho'), `Spieler ${i + 1} kauft ein`);
     setText($('shopMoney'), $('money').textContent);
   }
@@ -1413,11 +1208,11 @@
 
   addEventListener('keydown', e => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    // Esc schliesst, was offen ist, sonst öffnet es das Menü
+    // Esc closes whatever is open, otherwise it opens the menu
     if (e.code === 'Escape') showWindow(Object.keys(WINDOWS).some(isOpen) ? null : 'menu');
     if (isOpen('menu')) return;
     if (e.code === 'KeyE') toggleShop(players[0]);
-    if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // + auf deutschen Tastaturen
+    if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
     if (e.code === 'KeyM') toggleWindow('mapScreen');
     if (e.code === 'KeyG') toggleWindow('incomeScreen');
   });
@@ -1435,27 +1230,11 @@
     $('cheatButton').setAttribute('aria-pressed', String(cheat));
     setText($('playClock'), clock(Math.floor(playTime)));
     setText($('dayClock'), clockFormat.format(new Date()) + ' Uhr');
-    $('devices').hidden = !ownedDevices().length;
-    players.forEach((p, i) => setText($('device' + i), (deviceOf(p) || { name: '' }).name));
     setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)}` : ''));
     setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
     $('joinHint').hidden = players[1].active;
     $('intro').hidden = minedBlocks >= 8;
-    let affordable = false;
-    for (const { u, el, val, cost } of rows) {
-      el.hidden = !unlocked(u);
-      if (el.hidden) continue;
-      const l = level[u.id], max = l >= u.max, price = costOf(u), can = !max && canAfford(price);
-      const now = u.show(u.value(l), l);
-      setText(val, max ? now : now + ' → ' + u.show(u.value(l + 1), l + 1));
-      setText(cost, max ? 'Max' : short(price));
-      affordable = affordable || can;
-      el.classList.toggle('can', can);
-      el.classList.toggle('max', max);
-      el.setAttribute('aria-disabled', String(!can));
-      el.style.setProperty('--saved', max ? 0 : Math.min(1, money / price).toFixed(3));
-    }
-    $('shopButton').classList.toggle('can', affordable);
+    $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
     if (isOpen('shop') && !canShop(buyer)) showWindow(null);
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0];
@@ -1472,11 +1251,12 @@
   function win() {
     won = true;
     const m = Math.floor(playTime / 60);
-    $('winText').textContent = `${totalBlocks.toLocaleString('de-DE')} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
+    $('replayButton').hidden = !minedAt.some(t => t);
+    $('winText').textContent = $('replayText').textContent = `${totalBlocks.toLocaleString('de-DE')} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
     $('win').hidden = false;
   }
 
-  /* ---------- Speichern ---------- */
+  /* ---------- Saving ---------- */
 
   let wiping = false;
 
@@ -1484,41 +1264,52 @@
     if (wiping) return;
     const gone = new Uint8Array(Math.ceil(W * H / 8));
     for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
-    let bin = '';
-    for (const b of gone) bin += String.fromCharCode(b);
+    const text = bytes => {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return btoa(bin);
+    };
+    const times = new Uint8Array(totalBlocks * 2);   // two bytes per block of the original mountain
+    for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { times[k++] = minedAt[i] & 255; times[k++] = minedAt[i] >> 8; }
     const round = (k, v) => k === 'rows' || k === 'cur' ? JSON.parse(JSON.stringify(v), (_, n) => typeof n === 'number' ? Math.round(n * 10) / 10 : n) : v;
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: C.seed, size: totalBlocks, money, level, playTime, income, gone: btoa(bin) }, round));
-    } catch { /* Speicher gesperrt: Spiel läuft trotzdem weiter */ }
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: C.seed, size: totalBlocks, money, level, playTime, income, gone: text(gone), times: text(times), trail }, round));
+    } catch { /* storage blocked: the game runs anyway */ }
   }
 
   function load() {
     try {
-      const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+      const d = JSON.parse(localStorage.getItem(SAVE_KEY) || localStorage.getItem(OLD_SAVE_KEY));
       if (!d) return;
       for (const u of UPGRADES) level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
       money = +d.money || 0;
       playTime = +d.playTime || 0;
-      // Passt der gespeicherte Berg nicht mehr (andere Grösse), bleiben nur Geld und Upgrades.
+      // If the saved mountain does not fit any more, only money and upgrades survive.
       const bin = d.seed === C.seed && d.size === totalBlocks ? atob(d.gone) : '';
       for (let i = 0; bin && i < W * H; i++) {
         if (origin[i] && bin.charCodeAt(i >> 3) & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
       }
       for (let x = 0; x < W; x++) settleTop(x);
+      const times = bin && d.times ? atob(d.times) : '';
+      for (let i = 0, k = 0; times.length === totalBlocks * 2 && i < W * H; i++) {
+        if (origin[i]) { minedAt[i] = block[i] ? 0 : times.charCodeAt(k) | times.charCodeAt(k + 1) << 8; k += 2; }
+      }
+      if (bin && d.trail && d.trail.step > 0 && Array.isArray(d.trail.points)) Object.assign(trail, d.trail);
+      else trail.from = playTime;
       const fits = r => Array.isArray(r) && r.length === SOURCES.length && r.every(Number.isFinite);
       for (const [key, s] of Object.entries(income)) {
         const old = d.income && d.income[key];
-        // Ältere Spielstände kennen weniger Quellen
+        // Older saves may know more or fewer sources
         const pad = r => Array.isArray(r) ? SOURCES.map((_, k) => r[k] || 0) : r;
         if (old && Array.isArray(old.rows)) { old.cur = pad(old.cur); old.rows = old.rows.map(pad); }
         if (old && old.step > 0 && old.time >= 0 && fits(old.cur) && Array.isArray(old.rows) && old.rows.every(fits)) {
           Object.assign(s, { step: old.step, time: old.time, cur: old.cur, rows: old.rows });
         }
       }
-    } catch { /* kein oder defekter Spielstand: neu beginnen */ }
+    } catch { /* no save or a broken one: start fresh */ }
   }
 
-  // Neustart braucht zwei Klicks, damit nichts aus Versehen weg ist
+  // Restarting takes two clicks, so nothing gets lost by accident
   let resetArmed = false;
   function disarmReset() {
     resetArmed = false;
@@ -1531,26 +1322,22 @@
       return;
     }
     wiping = true;
-    try { localStorage.removeItem(SAVE_KEY); } catch { /* egal */ }
+    try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(OLD_SAVE_KEY); } catch { /* does not matter */ }
     location.reload();
   });
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
   setInterval(save, 10000);
 
-  /* ---------- Ablauf ---------- */
+  /* ---------- Main loop ---------- */
 
   const STEP = 1 / 60;
 
   function step() {
-    if (!won) { playTime += STEP; advanceIncome(STEP); }
+    if (!won) { playTime += STEP; advanceIncome(STEP); recordTrail(); }
     for (const p of players) if (p.active) updatePlayer(p, STEP);
     keepVisible();
-    updateShots(STEP);
     for (const d of drones) updateDrone(d, STEP);
-    for (const d of drills) updateDrill(d, STEP);
-    updateTurret(STEP);
-    updateSatellite(STEP);
     updateEffects(STEP);
   }
 
@@ -1565,7 +1352,7 @@
     if (isOpen('shop')) placeShop();
     render();
     if (isOpen('mapScreen')) drawBigMap();
-
+    if (isOpen('replay')) updateReplay(dt);
     uiTime += dt;
     if (uiTime > 0.2) {
       rate = lerp(rate, (earned - earnedMark) / uiTime, 0.06);
@@ -1578,14 +1365,12 @@
   }
 
   for (const u of UPGRADES) level[u.id] = 0;
-  generate();
   resetMountain();
   load();
-  countLanes();
   refreshStats();
   syncDrones();
   paintWholeMap();
-  buildShop();
+  buildTree();
   buildLayerLegend();
   buildIncomeTable();
   resize();
@@ -1593,9 +1378,9 @@
   if (minedBlocks === totalBlocks) win();
   requestAnimationFrame(t => { last = t; frame(t); });
 
-  // Zum Ausprobieren in der Konsole, z. B. GAME.give(1e6)
+  // For the console, e.g. GAME.give(1e6). GAME.replay() shows the time-lapse so far.
   window.GAME = {
-    players, drones, drills, lanes, sat, shots, level, stats: S, cam, income, step, save, totalBlocks, origin, block, ore,
+    players, drones, level, stats: S, cam, mapView, income, step, save, totalBlocks, origin, block, ore, minedAt, trail, replay: startReplay,
     give(n) { money += n; updatePanel(); },
     get money() { return money; },
     get mined() { return minedBlocks; },

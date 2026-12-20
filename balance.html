@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sloprock: Balance</title>
+  <style>
+    :root { color-scheme: light; --ice: #eef3f6; --line: #cbd7df; --ink: #16242f; --muted: #52677a; --curve: #2f62b8; }
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      padding: 28px 20px 60px;
+      background: var(--ice);
+      color: var(--ink);
+      font: 16px/1.45 Bahnschrift, "DIN Alternate", "Roboto Condensed", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main { max-width: 1200px; margin: 0 auto; }
+    h1 { font-size: 30px; line-height: 1.1; font-weight: 600; }
+    h2 { margin: 44px 0 4px; font-size: 22px; font-weight: 600; }
+    h3 { margin-top: 14px; font-size: 14px; font-weight: 400; color: var(--muted); }
+    p { max-width: 72ch; }
+    .note { color: var(--muted); }
+
+    #controls { display: flex; flex-wrap: wrap; gap: 14px 32px; margin: 20px 0 26px; }
+    #controls > div { display: grid; gap: 5px; align-content: start; }
+    .label { color: var(--muted); font-size: 14px; }
+    .set { display: flex; gap: 2px; }
+    button {
+      padding: 7px 13px;
+      border: 0;
+      border-radius: 4px;
+      background: var(--line);
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { background: #bccbd5; }
+    button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    button:disabled { opacity: .45; cursor: default; }
+    input[type="range"] { width: 220px; height: 36px; accent-color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+    #time { font-size: 64px; line-height: 1; font-weight: 600; }
+    #summary { margin-top: 8px; }
+
+    .plot { position: relative; }
+    .plot svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+    .plot text { fill: var(--muted); font-size: 13px; }
+    .grid { stroke: var(--line); }
+    .curve { fill: none; stroke: var(--curve); stroke-width: 2; stroke-linejoin: round; }
+    .cross { stroke: var(--muted); }
+    .dot { fill: var(--curve); stroke: var(--ice); stroke-width: 2; }
+    #tip {
+      position: absolute;
+      top: 4px;
+      padding: 8px 12px;
+      border-radius: 4px;
+      background: var(--ink);
+      color: #c9d6df;
+      font-size: 14px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    #tip b { color: #fff; font-weight: 600; }
+    [hidden] { display: none !important; }
+
+    .scroll { overflow-x: auto; margin-top: 12px; }
+    #buysBox { max-height: 420px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+    th, td { padding: 5px 0 5px 14px; text-align: right; white-space: nowrap; font-weight: 400; }
+    th:first-child, td:first-child { padding-left: 0; text-align: left; }
+    thead th { position: sticky; top: 0; padding-block: 4px; background: var(--ice); color: var(--muted); font-size: 13px; vertical-align: bottom; }
+    tbody tr > * { border-top: 1px solid var(--line); }
+    td.left, th.left { text-align: left; }
+    td.best { font-weight: 600; }
+    .group th { padding-top: 16px; border-top: 0; color: var(--muted); font-size: 13px; }
+    td input { width: 54px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: inherit; font: inherit; text-align: right; }
+    tfoot td, tfoot th { border-top: 2px solid var(--line); font-weight: 600; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 22px; margin-top: 12px; }
+    dt { color: var(--muted); }
+    dd { margin: 0; }
+    @media (max-width: 640px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 10px; } #time { font-size: 48px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sloprock: Balance</h1>
+
+    <div id="controls">
+      <div>
+        <span class="label">Spieler</span>
+        <div class="set" id="players" role="group" aria-label="Spieler">
+          <button type="button" data-players="1" aria-pressed="false">1</button>
+          <button type="button" data-players="2" aria-pressed="true">2</button>
+        </div>
+      </div>
+      <div>
+        <label class="label" for="pace">Anteil der Zeit, in der ihr wirklich abbaut: <span id="paceText"></span></label>
+        <input id="pace" type="range" min="20" max="100" step="5" value="100">
+      </div>
+      <div>
+        <span class="label">Ausgangslage</span>
+        <div class="set" id="starts">
+          <button type="button" id="startNew">Neues Spiel</button>
+          <button type="button" id="startSave">Mein Spielstand</button>
+          <button type="button" id="startMax">Alles auf Max</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="time"></div>
+    <p id="summary"></p>
+
+    <div class="plot" id="plot">
+      <h3>Geld pro Sekunde (jede Linie ist das Zehnfache der vorigen)</h3>
+      <svg id="incomePlot" height="230" role="img" aria-label="Geld pro Sekunde über die Zeit"></svg>
+      <h3>Abgetragen</h3>
+      <svg id="progressPlot" height="150" role="img" aria-label="Abgetragener Anteil über die Zeit"></svg>
+      <div id="tip" hidden></div>
+    </div>
+
+    <h2>Schichten</h2>
+    <p class="note">Gerechnet mit den Stufen aus der Tabelle darunter. Fett: hier verdient ein Spieler pro Sekunde am meisten.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Schicht</th><th>Blöcke</th><th>davon Erz</th><th>Härte</th><th>Wert</th><th>Schläge pro Block</th><th>Blöcke/s pro Spieler</th><th>Blöcke/s Drohnen</th><th>Geld/s pro Spieler</th><th>im idealen Lauf fertig</th></tr></thead>
+      <tbody id="layerRows"></tbody>
+    </table></div>
+
+    <h2>Upgrades</h2>
+    <p class="note">Stufen eintragen, dann rechnet alles auf dieser Seite ab diesem Stand weiter. „Bezahlt nach“ sagt, wann die nächste Stufe ihren Preis wieder eingebracht hat.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Upgrade</th><th>Stufe</th><th>Wert</th><th class="left">Formel</th><th>höchster Wert</th><th>nächste Stufe</th><th>mehr Einnahmen</th><th>bezahlt nach</th><th>erster Preis</th><th>Faktor pro Stufe</th><th>letzter Preis</th><th>alle Stufen</th></tr></thead>
+      <tbody id="upgradeRows"></tbody>
+      <tfoot><tr><th>Zusammen</th><td colspan="10"></td><td id="allCosts"></td></tr></tfoot>
+    </table></div>
+
+    <h2>Formeln</h2>
+    <dl id="formulas"></dl>
+
+    <h2>Kaufreihenfolge im idealen Lauf</h2>
+    <p class="note">Gekauft wird immer das, was sich am schnellsten bezahlt macht, Sparzeit mitgerechnet. Das kommt dem besten Lauf nahe, ist aber nicht bewiesen der schnellste.</p>
+    <div class="scroll" id="buysBox"><table>
+      <thead><tr><th>Zeit</th><th class="left">Upgrade</th><th>Stufe</th><th>Preis</th><th>Geld/s vorher</th><th>bezahlt nach</th></tr></thead>
+      <tbody id="buyRows"></tbody>
+    </table></div>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="mountain.js"></script>
+  <script src="balance.js"></script>
+</body>
+</html>

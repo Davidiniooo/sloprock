@@ -1,61 +1,60 @@
 'use strict';
 
 /* ------------------------------------------------------------------
-   Alle Stellschrauben des Spiels. game.js enthält nur die Logik.
+   All tuning values of the game. game.js only holds the logic.
+   Texts shown to the players are German, everything else is English.
+   Open balance.html to see how a change here affects a whole run.
    ------------------------------------------------------------------ */
 
 const CONFIG = {
   seed: 7,
 
-  // Welt (alles in Blöcken)
+  // World (everything in blocks)
   worldWidth: 700,
-  worldHeight: 280,       // Zeile, ab der der unzerstörbare Boden beginnt
+  worldHeight: 280,       // row where the indestructible ground starts
   mountainLeft: 30,
   mountainRight: 670,
   mountainPeakX: 380,
   mountainPeak: 248,
-  snowLine: 165,          // ab dieser Höhe liegt Schnee
+  snowLine: 165,          // snow above this height
   spawnX: 24,
-  shopX: 20.5,            // Mitte des Shops
-  shopRadius: 4,          // so nah muss ein Spieler stehen, um einzukaufen
-  skyLimit: 12,           // so weit über den Weltrand darf man fliegen
+  shopX: 20.5,            // centre of the shop
+  shopRadius: 4,          // a player has to be this close to buy something
+  skyLimit: 12,           // how far above the world one can fly
 
-  // Physik
-  gravity: 42,            // Blöcke/s²
-  maxFall: 28,            // Blöcke/s
-  climbFactor: 0.6,       // Klettertempo = Lauftempo * climbFactor
+  // Physics
+  gravity: 42,            // blocks/s²
+  maxFall: 28,            // blocks/s
+  climbFactor: 0.6,       // climbing speed = walking speed * climbFactor
 
-  // Geräte
-  shotSpeed: 30,          // Kanonenkugel, Blöcke/s
-  shotGravity: 16,
-  fuse: 1.4,              // Zündzeit von Dynamit in Sekunden
-  dynamiteRadius: 1.6,    // Dynamit sprengt so viel weiter als die Kanone
-  laserRange: 10,         // Blöcke
+  // Drones
+  droneRange: 7,          // blocks a drone flies in the time of one shot
+  droneSight: 25,         // blocks around a drone in which it looks for targets
+  droneStep: 3,           // seekers dig a column at most this many blocks below its neighbours
 
-  // Maschinen
-  drillHeight: 3,         // Zeilen, die ein Bohrer auf einmal abträgt
-  drillSpeed: 8,          // Fahrtempo in freier Bahn, Blöcke/s
-  turretX: 13,            // Standort des Geschützes
-  turretRadius: 4,        // Sprengradius der Granaten
-  shellGravity: 30,
-  satDepth: 12,           // so viele Blöcke tief brennt der Satellit pro Überflug
-  satSpeed: 6,            // Blöcke/s, mit denen der Strahl über den Berg wandert
+  // Split screen
+  splitFlash: 1.1,        // seconds the glow in the player colour lasts
 
-  // Splitscreen
-  splitFlash: 1.1,        // Sekunden, die das Aufleuchten in der Spielerfarbe dauert
+  // Map
+  mapMaxBlock: 24,        // closest zoom: pixels per block
 
-  // Einnahmen-Graph
-  historyStep: 5,         // Sekunden pro Säule
-  historyMax: 60,         // höchstens so viele Säulen
+  // Income chart
+  historyStep: 5,         // seconds per bar
+  historyMax: 60,         // at most this many bars
 
-  // Wirtschaft
-  luckMultiplier: 5,      // Glücksfund = so oft der normale Wert
-  teamRadius: 10,         // Abstand, in dem der Team-Bonus gilt
-  oreHp: 1.5,             // Erz: Härte und Wert relativ zur Schicht
+  // Time-lapse at the end
+  replaySeconds: 25,      // how long it plays
+  trailStep: 2,           // seconds between two recorded player positions
+  trailMax: 1500,         // at most this many, then every second one is dropped
+
+  // Economy
+  luckMultiplier: 5,      // a lucky find pays this many times the normal value
+  teamRadius: 10,         // distance within which the team bonus applies
+  oreHp: 1.5,             // ore: hardness and value relative to its layer
   oreValue: 8,
 };
 
-/* Schichten von aussen nach innen. depth = Abstand zur Oberfläche. */
+/* Layers from the outside in. depth = distance to the surface. */
 const LAYERS = [
   { name: 'Geröll',   depth: 0,  hp: 3,     value: 1,    color: [143, 163, 179] },
   { name: 'Stein',    depth: 9,  hp: 22,    value: 3,    color: [109, 131, 150] },
@@ -76,99 +75,109 @@ const TOOLS = [
   { name: 'Plasmahacke',  color: '#ffffff' },
 ];
 
-/* Geräte ergänzen die Hacke. id = Upgrade, cooldown = Sekunden zwischen zwei Einsätzen. */
-const DEVICES = [
-  { id: 'cannon',   name: 'Kanone',  cooldown: 1.2 },
-  { id: 'dynamite', name: 'Dynamit', cooldown: 5 },
-  { id: 'laser',    name: 'Laser',   cooldown: 0 },
-];
-
-/* Einnahmequellen im Graph. Reihenfolge = Stapelung und Index in game.js.
-   Die Farben sind auf Unterscheidbarkeit bei Farbfehlsichtigkeit geprüft. */
+/* Income sources in the chart. The order is the stacking order and the index in game.js.
+   The colours were checked for colour vision deficiencies. */
 const SOURCES = [
   { name: 'Spieler 1',  color: '#ea4a2a' },
   { name: 'Spieler 2',  color: '#dda000' },
   { name: 'Drohnen',    color: '#0f97a3' },
   { name: 'Team-Bonus', color: '#2f62b8' },
   { name: 'Glücksfund', color: '#a071d6' },
-  { name: 'Bohrer',     color: '#2e8b4f' },
-  { name: 'Geschütz',   color: '#c2408f' },
-  { name: 'Satellit',   color: '#7d8c1a' },
 ];
-const FROM_DRONES = 2, FROM_TEAM = 3, FROM_LUCK = 4, FROM_DRILL = 5, FROM_TURRET = 6, FROM_SATELLITE = 7;
+const FROM_DRONES = 2, FROM_TEAM = 3, FROM_LUCK = 4;
 
-/* Ein Upgrade = eine Variable.
-   value(level) liefert den aktuellen Wert, show(wert) die Anzeige.
-   Preis der nächsten Stufe = cost * growth^level.
-   needs: erscheint erst im Shop, wenn dieses andere Upgrade gekauft ist.                      */
+/* ---------- Number formats ---------- */
+
 const num = (v, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
 const pct = v => num(v * 100, 0) + ' %';
 
+function short(n) {
+  if (n < 1000) return num(n, n < 10 ? 1 : 0);
+  const units = ['K', 'M', 'B', 'T', 'Qa', 'Qi'];
+  let u = -1;
+  while (n >= 1000 && u < units.length - 1) { n /= 1000; u++; }
+  return num(n, n < 100 ? 1 : 0) + ' ' + units[u];
+}
+function clock(t) {
+  t = Math.max(0, Math.round(t));
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/* ---------- Upgrades ----------
+   One upgrade = one variable.
+   value(level) is the current value, show(value, level) its text.
+   The prices are tuned so that a whole mountain roughly pays for every level there is.
+   Price of the next level = cost * growth^level, rounded to two digits (costAt).
+   needs: [id, level] = locked until that other upgrade has this level.
+   at: [column, row] in the skill tree. A line connects it to the upgrade in needs.
+   icon: SVG path, drawn as a line in a 24 x 24 box. */
 const UPGRADES = [
-  // Spieler
-  { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',
-    value: l => 5 + 0.7 * l,       show: v => num(v) + ' Bl./s', max: 12, cost: 20,  growth: 2 },
-  { id: 'jumpHeight', group: 'Spieler', name: 'Sprunghöhe',    info: 'Sprunghöhe in Blöcken.',
-    value: l => 2.2 + 0.6 * l,     show: v => num(v) + ' Bl.',   max: 8,  cost: 30,  growth: 2.2 },
-  { id: 'reach',      group: 'Spieler', name: 'Reichweite',    info: 'So viele Blöcke weit reicht ein Schlag.',
-    value: l => 1 + l,             show: v => num(v) + ' Bl.',   max: 4,  cost: 150, growth: 8 },
-  { id: 'jetpack',    group: 'Spieler', name: 'Jetpack',       info: 'Hoch gedrückt halten zum Fliegen. Wert ist das Flugtempo in jede Richtung.',
-    value: l => l && 8 + 4 * l,    show: v => v ? num(v) + ' Bl./s' : 'keins', max: 4, cost: 2000000, growth: 5 },
-  { id: 'jetTank',    group: 'Spieler', name: 'Jetpack-Tank',  info: 'So viele Sekunden könnt ihr am Stück fliegen.', needs: 'jetpack',
-    value: l => 1.5 + 0.75 * l,    show: v => num(v, 2) + ' s',  max: 8,  cost: 1000000, growth: 2.2 },
-  { id: 'jetCharge',  group: 'Spieler', name: 'Tank-Ladezeit', info: 'So viele Sekunden dauert es, bis ein leerer Tank wieder voll ist.', needs: 'jetpack',
-    value: l => 5 * 0.85 ** l,     show: v => num(v) + ' s',     max: 8,  cost: 1000000, growth: 2.2 },
-  // Abbau
-  { id: 'toolPower',  group: 'Abbau', name: 'Werkzeug',        info: 'Jede Stufe verdreifacht den Schaden.',
-    value: l => 3 ** l,            show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 80, growth: 12 },
+  // Mining
   { id: 'hitDamage',  group: 'Abbau', name: 'Schlagkraft',     info: 'Grundschaden pro Schlag, vor dem Werkzeug.',
-    value: l => 1 + 0.5 * l,       show: v => num(v),            max: 40, cost: 10,  growth: 1.6 },
+    value: l => 1 + 0.5 * l,       show: v => num(v),            max: 40, cost: 10,  growth: 1.42,
+    at: [3, 2], icon: 'M12 2l2.5 5.7L20.5 6l-2.3 5.8L22 16.5l-6 .2L13.5 22l-3.5-4.6-5.5 2.1L6 13.8 2 9.5l6-.8z' },
+  { id: 'toolPower',  group: 'Abbau', name: 'Werkzeug',        info: 'Jede Stufe verdreifacht den Schaden.',
+    value: l => 3 ** l,            show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 100, growth: 6.8,
+    needs: ['hitDamage', 2], at: [3, 1], icon: 'M4 20L15 9M6 4.5C13 3.5 20.5 11 19.5 18' },
   { id: 'hitRate',    group: 'Abbau', name: 'Schlagtempo',     info: 'Schläge pro Sekunde.',
-    value: l => 2 * 1.12 ** l,     show: v => num(v) + ' /s',    max: 14, cost: 25,  growth: 2.3 },
+    value: l => 2 * 1.12 ** l,     show: v => num(v) + ' /s',    max: 14, cost: 40,  growth: 2.6,
+    needs: ['toolPower', 1], at: [2, 0], icon: 'M13.5 2L5 13.5h6L10 22l9-12h-6.5z' },
   { id: 'splash',     group: 'Abbau', name: 'Flächenschaden',  info: 'Anteil des Schadens, der die 8 Nachbarblöcke trifft.',
-    value: l => 0.1 * l,           show: pct,                    max: 10, cost: 1500, growth: 4 },
+    value: l => 0.1 * l,           show: pct,                    max: 10, cost: 2500, growth: 2.5,
+    needs: ['toolPower', 2], at: [4, 0], icon: 'M9 9h6v6H9zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.5 4.5L7 7M17 17l2.5 2.5M19.5 4.5L17 7M7 17l-2.5 2.5' },
 
-  // Geräte
-  { id: 'cannon',     group: 'Geräte', name: 'Kanone',          info: 'Schießt Kugeln, die beim Aufprall sprengen. Wert: Schaden als Vielfaches eures Schlagschadens.',
-    value: l => l && 2 + l,        show: v => v ? '× ' + num(v) : 'keine', max: 10, cost: 6000, growth: 3.5 },
-  { id: 'dynamite',   group: 'Geräte', name: 'Dynamit',         info: 'Wird abgelegt und zündet kurz darauf. Wert: Schaden als Vielfaches eures Schlagschadens.',
-    value: l => l && 8 + 4 * l,    show: v => v ? '× ' + num(v) : 'keins', max: 10, cost: 60000, growth: 3.5 },
-  { id: 'laser',      group: 'Geräte', name: 'Laser',           info: 'Dauerstrahl durch 10 Blöcke. Wert: Schaden pro Sekunde als Vielfaches eures Schlagschadens.',
-    value: l => l && 10 + 10 * l,   show: v => v ? '× ' + num(v) + ' /s' : 'keiner', max: 10, cost: 1500000, growth: 3.5 },
-  { id: 'blastRadius', group: 'Geräte', name: 'Sprengradius',   info: 'Radius der Kanonenkugel in Blöcken. Dynamit sprengt 1,6-mal so weit.',
-    value: l => 1.5 + 0.5 * l,     show: v => num(v) + ' Bl.',   max: 6,  cost: 20000, growth: 6 },
-  { id: 'reload',     group: 'Geräte', name: 'Nachladetempo',   info: 'So viel schneller laden Kanone und Dynamit nach.',
-    value: l => 1.15 ** l,         show: v => '× ' + num(v, 2),  max: 10, cost: 15000, growth: 2.8 },
+  // Player
+  { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',
+    value: l => 5 + 0.7 * l,       show: v => num(v) + ' Bl./s', max: 12, cost: 25,  growth: 2.6,
+    needs: ['hitDamage', 1], at: [2, 2], icon: 'M5 5l7 7-7 7M12 5l7 7-7 7' },
+  { id: 'jumpHeight', group: 'Spieler', name: 'Sprunghöhe',    info: 'Sprunghöhe in Blöcken.',
+    value: l => 2.2 + 0.6 * l,     show: v => num(v) + ' Bl.',   max: 8,  cost: 40,  growth: 3.5,
+    needs: ['moveSpeed', 1], at: [1, 2], icon: 'M12 17V3.5M6 9.5l6-6 6 6M5 21h14' },
+  { id: 'reach',      group: 'Spieler', name: 'Reichweite',    info: 'So viele Blöcke weit reicht ein Schlag.',
+    value: l => 1 + l,             show: v => num(v) + ' Bl.',   max: 4,  cost: 200, growth: 12,
+    needs: ['moveSpeed', 2], at: [1, 3], icon: 'M2 12h20M6.5 7.5L2 12l4.5 4.5M17.5 7.5L22 12l-4.5 4.5' },
+  { id: 'jetpack',    group: 'Spieler', name: 'Jetpack',       info: 'Hoch gedrückt halten zum Fliegen. Wert ist das Flugtempo in jede Richtung.',
+    value: l => l && 8 + 4 * l,    show: v => v ? num(v) + ' Bl./s' : 'keins', max: 4, cost: 5000000, growth: 1.7,
+    needs: ['jumpHeight', 4], at: [0, 2], icon: 'M12 2c3.5 3 4.5 7 4.5 11h-9C7.5 9 8.5 5 12 2zM7.5 10L4 16h4M16.5 10l3.5 6h-4M10 17v4M14 17v4' },
+  { id: 'jetTank',    group: 'Spieler', name: 'Jetpack-Tank',  info: 'So viele Sekunden könnt ihr am Stück fliegen.',
+    value: l => 1.5 + 0.75 * l,    show: v => num(v, 2) + ' s',  max: 8,  cost: 500000, growth: 1.3,
+    needs: ['jetpack', 1], at: [0, 1], icon: 'M7 7h10v14H7zM10 7V3h4v4M7 14h10' },
+  { id: 'jetCharge',  group: 'Spieler', name: 'Tank-Ladezeit', info: 'So viele Sekunden dauert es, bis ein leerer Tank wieder voll ist.',
+    value: l => 5 * 0.85 ** l,     show: v => num(v) + ' s',     max: 8,  cost: 500000, growth: 1.3,
+    needs: ['jetpack', 1], at: [0, 3], icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 2.5V8h-5.5' },
 
-  // Wirtschaft
+  // Economy
   { id: 'valueMult',  group: 'Wirtschaft', name: 'Blockwert',  info: 'Multiplikator auf den Wert jedes Blocks.',
-    value: l => 1 + 0.25 * l,      show: v => '× ' + num(v, 2),  max: 40, cost: 50,  growth: 1.8 },
+    value: l => 1 + 0.25 * l,      show: v => '× ' + num(v, 2),  max: 40, cost: 50,  growth: 1.37,
+    needs: ['hitDamage', 1], at: [4, 2], icon: 'M6.5 4h11L22 10 12 21 2 10zM2 10h20' },
   { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block das Fünffache bringt.',
-    value: l => 0.03 * l,          show: pct,                    max: 10, cost: 100, growth: 2.6 },
-  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange beide Spieler nah beieinander sind.',
-    value: l => 0.1 + 0.1 * l,     show: v => '+ ' + pct(v),     max: 9,  cost: 75,  growth: 2.4 },
-
+    value: l => 0.03 * l,          show: pct,                    max: 10, cost: 150, growth: 3.3,
+    needs: ['valueMult', 3], at: [5, 1], icon: 'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z' },
   { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach öffnet E den Shop an jedem Ort.',
-    value: l => l,                 show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 150000, growth: 1 },
+    value: l => l,                 show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
+    needs: ['valueMult', 10], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
+  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange beide Spieler nah beieinander sind.',
+    value: l => 0.1 + 0.1 * l,     show: v => '+ ' + pct(v),     max: 9,  cost: 100,  growth: 3.8,
+    needs: ['valueMult', 2], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 
-  // Automatisierung
+  // Automation
   { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen tragen den Berg selbstständig von oben ab.',
-    value: l => l,                 show: v => num(v),            max: 20, cost: 150, growth: 1.9 },
+    value: l => l,                 show: v => num(v),            max: 150, cost: 200, growth: 1.062,
+    needs: ['hitDamage', 5], at: [3, 3], icon: 'M7 11h10v6H7zM12 11V7M3 7h18M9.5 17v3M14.5 17v3' },
   { id: 'dronePower', group: 'Automatisierung', name: 'Drohnenkraft',   info: 'Drohnenschaden als Anteil eures Schlagschadens.',
-    value: l => 0.2 + 0.1 * l,     show: pct,                    max: 18, cost: 200, growth: 2 },
+    value: l => 0.2 + 0.1 * l,     show: pct,                    max: 18, cost: 5000, growth: 1.5,
+    needs: ['droneCount', 1], at: [2, 4], icon: 'M7 3h10v5H7zM12 8v7M7 21h10M8 12l4 4.5 4-4.5' },
   { id: 'droneSpeed', group: 'Automatisierung', name: 'Drohnentempo',   info: 'Schüsse pro Sekunde. Der Flug wird mit schneller.',
-    value: l => 1.15 ** l,         show: v => num(v) + ' /s',    max: 12, cost: 200, growth: 2.1 },
+    value: l => 1.15 ** l,         show: v => num(v) + ' /s',    max: 12, cost: 300, growth: 2.6,
+    needs: ['droneCount', 1], at: [4, 4], icon: 'M11 10h10v6H11zM16 10V6M11 6h10M2 8h5M1 13h6M3 18h5' },
+  { id: 'droneSense', group: 'Automatisierung', name: 'Zielsuche',      info: 'So viele eurer Drohnen nehmen immer den Block in der Umgebung, der am meisten einbringt.',
+    value: l => 0.2 * l,           show: pct,                    max: 5,  cost: 10000, growth: 6,
+    needs: ['droneCount', 3], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
+];
 
-  // Maschinen: viel stärker als Drohnen, aber teuer
-  { id: 'drillCount', group: 'Maschinen', name: 'Bohrer',          info: 'Fahren quer durch den Berg und tragen ihn von oben her in Bahnen von 3 Blöcken Höhe ab.',
-    value: l => l,                 show: v => num(v),            max: 6,  cost: 400000, growth: 3 },
-  { id: 'drillPower', group: 'Maschinen', name: 'Bohrkraft',       info: 'Schaden pro Sekunde an jedem Block vor dem Bohrer, als Vielfaches eures Schlagschadens.', needs: 'drillCount',
-    value: l => 20 + 10 * l,       show: v => '× ' + num(v) + ' /s', max: 10, cost: 300000, growth: 2.2 },
-  { id: 'turret',     group: 'Maschinen', name: 'Geschütz',        info: 'Steht am Start und beschießt den ganzen Berg. Wert: Schaden einer Granate als Vielfaches eures Schlagschadens.',
-    value: l => l && 20 + 20 * l,  show: v => v ? '× ' + num(v) : 'keins', max: 10, cost: 3000000, growth: 2.2 },
-  { id: 'turretRate', group: 'Maschinen', name: 'Feuerrate',       info: 'Granaten pro Sekunde.', needs: 'turret',
-    value: l => 0.5 * 1.15 ** l,   show: v => num(v, 2) + ' /s', max: 10, cost: 2000000, growth: 2.2 },
-  { id: 'satellite',  group: 'Maschinen', name: 'Satellit',        info: 'Brennt aus dem All Spalte für Spalte weg. Wert: Schaden pro Sekunde als Vielfaches eures Schlagschadens.',
-    value: l => l && 40 + 40 * l,  show: v => v ? '× ' + num(v) + ' /s' : 'keiner', max: 10, cost: 20000000, growth: 2.2 },
-  { id: 'satWidth',   group: 'Maschinen', name: 'Strahlbreite',    info: 'Breite des Satellitenstrahls in Blöcken.', needs: 'satellite',
-    value: l => 4 + l,             show: v => num(v) + ' Bl.',   max: 8,  cost: 15000000, growth: 2.2 },];
+// Price of the level after level l
+function costAt(u, l) {
+  const price = u.cost * u.growth ** l, digit = 10 ** Math.max(0, Math.floor(Math.log10(price)) - 1);
+  return Math.round(price / digit) * digit;
+}
