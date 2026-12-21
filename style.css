@@ -58,7 +58,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -72,7 +72,7 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover { background: #bccbd5; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover { background: #bccbd5; }
 #shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
 kbd {
@@ -216,15 +216,24 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #chat:not(.open) .old { display: none; }
 #chat.open #chatLog { overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
 #chatForm { width: 100%; pointer-events: auto; }
-#chatInput, #noteText, #names input { width: 100%; padding: 9px 12px; border: 2px solid var(--ink); border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 15px; }
+#chatInput, #noteText, #noteList .edit, #names input { width: 100%; padding: 9px 12px; border: 2px solid var(--ink); border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 15px; }
 
 /* Developer note, above the button for it */
 #notes { position: absolute; left: 12px; bottom: 60px; display: grid; gap: 10px; width: min(440px, calc(100% - 24px)); padding: 14px; border-radius: 6px; background: var(--ice); }
 #notes header, #notes footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #notes h1 { font-size: 20px; font-weight: 600; }
-#notes .close, #noteSave { padding: 6px 8px 6px 12px; font-size: 15px; }
+#notes h1 { margin-right: auto; }
+#notes .close, #noteSave, #notesAll, #notesCopy, #noteList button { padding: 6px 8px 6px 12px; font-size: 15px; }
 #noteText { min-height: 90px; max-height: 50vh; resize: vertical; }
-#notes p, #noteState { color: var(--muted); }
+#notes p, #noteState, #notesState, #notesEmpty { color: var(--muted); }
+#notesAll, #notesCopy, #noteList button { padding-right: 12px; }
+#notesState, #notesEmpty { font-size: 16px; }
+#noteList { flex: 1; min-height: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+#noteList li { display: grid; gap: 6px; max-width: 80ch; padding: 14px 0; border-top: 1px solid var(--line); }
+#noteList h2 { font-size: 14px; font-weight: 400; color: var(--muted); }
+#noteList .text { font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#noteList .facts { font-size: 13px; color: var(--muted); }
+#noteList .buttons { display: flex; gap: 6px; }
 
 /* Menu (Esc) */
 #menu { position: absolute; inset: 0; display: grid; place-items: safe center; overflow: auto; background: rgba(217, 227, 234, .8); }

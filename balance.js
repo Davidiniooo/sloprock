@@ -318,7 +318,7 @@ const MODEL = (() => {
       ['Geld pro Block', `Wert der Schicht (Erz × ${C.oreValue}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
       ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
       ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
-      ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie.'],
+      ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) fehlt, weil er davon abhängt, wie lange ihr ihn haltet.'],
     ];
     for (const [term, text] of lines) {
       const dt = document.createElement('dt'), dd = document.createElement('dd');

@@ -145,7 +145,7 @@ module.exports = function createGame(saved) {
   const makePlayer = slot => ({
     slot, id: null, x: C.spawnX + 2 - slot * 0.7, y: H - HH - EPS, vx: 0, vy: 0, face: 1,
     left: false, right: false, up: false, down: false, fire: false, team: false,
-    charge: 0, burned: 0, burnedFor: 0, burnedAt: 0,   // laser drill: 1 = hot, income not shown yet, for how long, block
+    charge: 0, held: 0, burned: 0, burnedFor: 0, burnedAt: 0,   // laser drill: 1 = hot, seconds held, income not shown yet, for how long, block
     active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
   });
   const players = PLAYERS.map((_, slot) => makePlayer(slot));
@@ -273,7 +273,7 @@ module.exports = function createGame(saved) {
   /* Laser drill: hits like the pickaxe, only S.laser times as often, always the first block in
      a straight line, however far away. The pickaxe also has to walk through its tunnel, so the
      beam advances at most S.laser times as fast as one walks. That way it is exactly that much
-     faster in every rock. */
+     faster in every rock. On the highest level laserPower (config.js) takes the place of S.laser. */
   function laserTarget(p) {
     const [dx, dy] = p.aim;
     let x = Math.floor(p.x) + dx, y = Math.floor(p.y) + dy;
@@ -292,17 +292,21 @@ module.exports = function createGame(saved) {
       strikes.push({ slot: p.slot, i: p.burnedAt, dir: p.aim, gain: p.burned, laser: true });
       p.burned = p.burnedFor = 0;
     }
-    if (!on) { p.charge = 0; return; }
+    if (!on) { p.charge = p.held = 0; return; }
+    p.held += dt;
     p.charge = Math.min(1, p.charge + dt / C.laserCharge);
-    const t = p.charge < 1 ? null : laserTarget(p);
+    const power = level.laser >= C.laserRampLevel ? laserPower(p.held) : S.laser;
+    let t = p.charge < 1 ? null : laserTarget(p);
     p.cool = Math.max(t ? -dt : 0, p.cool - dt);
-    if (!t || p.cool > 0) return;
-    // Splash also breaks the block behind the first one
+    // The strongest beam hits several times per step
     const [dx, dy] = p.aim, ahead = () => (minable(t.x, t.y) ? 1 : 0) + (minable(t.x + dx, t.y + dy) ? 1 : 0);
-    const before = ahead();
-    p.burned += hit(p, t.x, t.y);
-    p.cool += Math.max(1 / S.hitRate, (before - ahead()) / S.moveSpeed) / S.laser;
-    p.burnedAt = t.y * W + t.x;
+    while (t && p.cool <= 0) {
+      const before = ahead();   // splash also breaks the block behind the first one
+      p.burned += hit(p, t.x, t.y);
+      p.burnedAt = t.y * W + t.x;
+      p.cool += Math.max(1 / S.hitRate, (before - ahead()) / S.moveSpeed) / power;
+      t = laserTarget(p);
+    }
   }
 
   function moveX(p, dx) {

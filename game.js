@@ -53,7 +53,7 @@
   const makePerson = slot => ({
     slot, color: PLAYERS[Math.max(0, slot)].color, active: false, moved: false,
     x: C.spawnX + 2, y: H - HH, vy: 0, face: 1, aim: [1, 0], target: false, jet: false, fuel: 1, dry: false, swing: 0,
-    firing: false, burning: false,   // laser drill: key held, hot enough to burn
+    firing: false, burning: false, held: 0,   // laser drill: key held, hot enough to burn, seconds held
   });
   const people = PLAYERS.map((_, slot) => makePerson(slot));
   const NOBODY = makePerson(-1);         // stands in for the second player while there is none
@@ -203,6 +203,8 @@
     chat(m) { showMessage(m); },
     names(m) { names = m.names; updatePanel(); },
     note(m) { noteSaved(m); },
+    notes(m) { noteList = m.list; drawNotes(); },
+    notesChanged() { if (isOpen('notesScreen')) send({ t: 'notes' }); },
     stats(m) { answerLag(m); },
   };
 
@@ -296,9 +298,10 @@
   function updateLooks(dt) {
     for (const p of people) {
       p.swing = Math.max(0, p.swing - dt * Math.max(5, S.hitRate * 1.2));
-      if (p.active && p.burning && Math.random() < dt * 25) {
+      p.held = p.active && p.firing ? p.held + dt : 0;
+      if (p.active && p.burning && Math.random() < dt * 25 * beamWidth(p)) {
         const end = beamEnd(p);
-        if (end.i >= 0) burst(end.x, end.y, Math.random() < 0.5 ? BEAM : blockColor(end.i), 1);
+        if (end.i >= 0) burst(end.x, end.y, Math.random() < 0.5 ? beamColor() : blockColor(end.i), 1);
       }
       if (p.active && p.jet && Math.random() < dt * 30) {
         bits.push({ x: p.x - p.face * 0.42, y: p.y + 0.4, vx: (Math.random() - 0.5) * 2, vy: 5, color: ORE, life: 0.3 });
@@ -306,6 +309,11 @@
     }
     for (const d of drones) d.fire = Math.max(0, d.fire - dt * 6);
   }
+
+  // The beam of the highest level is pink and grows with its power
+  const hotLaser = () => level.laser >= C.laserRampLevel;
+  const beamColor = () => hotLaser() ? HOT_BEAM : BEAM;
+  const beamWidth = p => !hotLaser() ? 1 : 0.5 + 2 * Math.log(laserPower(p.held) / laserPower(0)) / Math.log(laserPower(Infinity) / laserPower(0));
 
   // Where the beam of p ends: x, y and the block i it burns, -1 = none, it goes on to the edge of the world
   function beamEnd(p) {
@@ -349,7 +357,7 @@
   /* ---------- Colours ---------- */
 
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
-  const ORE = '#6fe0e4', SEEKER = '#ff3030', BEAM = '#2bff5a', INK = '#16242f';
+  const ORE = '#6fe0e4', SEEKER = '#ff3030', BEAM = '#2bff5a', HOT_BEAM = '#ff3dbe', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
   const SHADES = [0.94, 0.98, 1.02, 1.07];
   const PALETTE = LAYERS.map(l => ({
@@ -667,46 +675,47 @@
   /* Laser drill, after the Death Star: thin beams meet in a point in front of the player, there
      the thick one starts. While it is still charging, only the thin ones grow. */
   function drawBeam(p, ox, oy, s) {
+    const color = beamColor(), wide = beamWidth(p);
     const [dx, dy] = p.aim, end = beamEnd(p), x = p.x + dx * 0.4, y = p.y + 0.05 + dy * 0.4;
     const far = Math.abs((end.x - x) * dx + (end.y - y) * dy), focus = Math.min(0.8, far * 0.6);
     const fx = x + dx * focus, fy = y + dy * focus;
-    const line = (x1, y1, x2, y2, width, color, alpha) => {
+    const line = (x1, y1, x2, y2, width, tone, alpha) => {
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = color;
+      ctx.strokeStyle = tone;
       ctx.lineWidth = width * s;
       ctx.beginPath();
       ctx.moveTo(ox + x1 * s, oy + y1 * s);
       ctx.lineTo(ox + x2 * s, oy + y2 * s);
       ctx.stroke();
     };
-    const dot = (cx, cy, r, color, alpha) => {
+    const dot = (cx, cy, r, tone, alpha) => {
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = color;
+      ctx.fillStyle = tone;
       ctx.beginPath();
       ctx.arc(ox + cx * s, oy + cy * s, r * s, 0, 7);
       ctx.fill();
     };
-    const flicker = 0.9 + Math.random() * 0.2;
+    const flicker = (0.9 + Math.random() * 0.2) * wide;
     ctx.save();
     ctx.lineCap = 'round';
     for (const off of [-0.42, -0.16, 0.16, 0.42]) {
-      line(x - dy * off, y + dx * off, fx, fy, 0.1, BEAM, 0.45);
+      line(x - dy * off, y + dx * off, fx, fy, 0.1, color, 0.45);
       line(x - dy * off, y + dx * off, fx, fy, 0.035, '#ffffff', 0.9);
     }
-    dot(fx, fy, 0.2 * flicker, BEAM, 0.6);
+    dot(fx, fy, 0.2 * flicker, color, 0.6);
     dot(fx, fy, 0.09 * flicker, '#ffffff', 1);
     if (p.burning) {
       if (end.i >= 0) {   // the block glows more, the further it is burned through
         ctx.globalAlpha = 0.25 + 0.55 * hurt[end.i] / 255;
-        ctx.fillStyle = BEAM;
+        ctx.fillStyle = color;
         ctx.fillRect(ox + (end.i % W) * s, oy + (end.i / W | 0) * s, s, s);
       }
       const ey = dx ? fy : end.y, ex = dy ? fx : end.x;
-      line(fx, fy, ex, ey, 0.42 * flicker, BEAM, 0.28);
-      line(fx, fy, ex, ey, 0.22 * flicker, BEAM, 0.9);
-      line(fx, fy, ex, ey, 0.09, '#ffffff', 1);
+      line(fx, fy, ex, ey, 0.42 * flicker, color, 0.28);
+      line(fx, fy, ex, ey, 0.22 * flicker, color, 0.9);
+      line(fx, fy, ex, ey, 0.09 * wide, '#ffffff', 1);
       if (end.i >= 0) {
-        dot(ex, ey, 0.34 * flicker, BEAM, 0.5);
+        dot(ex, ey, 0.34 * flicker, color, 0.5);
         dot(ex, ey, 0.16 * flicker, '#ffffff', 0.95);
       }
     }
@@ -1201,7 +1210,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton' };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1212,6 +1221,7 @@
     if (id === 'menu') releaseKeys();
     if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
     if (id === 'incomeScreen') send({ t: 'income' });
+    if (id === 'notesScreen') openNotes();
     if (id === 'notes') { releaseKeys(); setText($('noteState'), ''); $('noteText').focus(); }
     else if (document.activeElement === $('noteText')) $('noteText').blur();
     disarmReset();
@@ -1281,7 +1291,7 @@
   const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !document.activeElement.closest('[hidden]');
 
   function openChat() {
-    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes'].some(isOpen)) showWindow(null);   // they would cover it
+    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen'].some(isOpen)) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
     $('chatButton').hidden = true;
@@ -1362,6 +1372,14 @@
   }
   // The text stays until the server confirms that it is in the file
   function noteSaved({ error, file }) {
+    if (editing && editing.sent) {   // the answer to an edit in the list
+      if (error) editing.sent = false;
+      else editing = null;
+      setText($('notesState'), error || 'Gespeichert');
+      drawNotes();
+      return;
+    }
+    if (isOpen('notesScreen')) { setText($('notesState'), error || 'Gelöscht'); return; }
     setText($('noteState'), error || `Gespeichert in ${file}`);
     if (!error) noteText.value = '';
   }
@@ -1371,6 +1389,100 @@
     if (e.code === 'Escape') { e.stopPropagation(); showWindow(null); }
     if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
   });
+
+  /* ---------- All notes: read, edit, delete, copy ---------- */
+
+  let noteList = null;       // from the server, oldest first, null = not here yet
+  let editing = null;        // { id, text, sent } while one of them is being edited
+  let deleting = null;       // id of the note whose button asks for the second click
+
+  function openNotes() {
+    noteList = editing = deleting = null;
+    setText($('notesState'), '');
+    drawNotes();
+    if (!send({ t: 'notes' })) setText($('notesState'), 'Keine Verbindung zum Server.');
+  }
+  function drawNotes() {
+    const list = $('noteList'), at = list.scrollTop, area = list.querySelector('.edit');
+    if (editing && area) editing.caret = [area.selectionStart, area.selectionEnd];   // somebody else may have changed a note
+    list.textContent = '';
+    $('notesEmpty').hidden = !noteList || noteList.length > 0;
+    $('notesCopy').disabled = !noteList || !noteList.length;
+    // A note that vanished while somebody edits it stays, otherwise the text would be lost
+    const shown = [...noteList || []].reverse();
+    if (editing && !shown.some(n => n.id === editing.id)) shown.unshift({ ...editing.note, gone: true });
+    for (const note of shown) list.append(noteItem(note));
+    list.scrollTop = at;
+  }
+  function noteItem(note) {
+    const li = document.createElement('li'), row = document.createElement('div');
+    const part = (tag, className, text) => {
+      const el = document.createElement(tag);
+      el.className = className;
+      el.textContent = text;
+      return el;
+    };
+    const button = (text, action) => {
+      const el = part('button', '', text);
+      el.type = 'button';
+      el.addEventListener('click', action);
+      row.append(el);
+    };
+    row.className = 'buttons';
+    li.append(part('h2', '', note.head));
+    if (editing && editing.id === note.id) {
+      const area = part('textarea', 'edit', '');
+      const save = () => {
+        if (!area.value.trim() || editing.sent) return;
+        editing.sent = send({ t: 'noteEdit', id: note.id, text: area.value });
+        if (!editing.sent) setText($('notesState'), 'Keine Verbindung, nicht gespeichert.');
+      };
+      const cancel = () => { editing = null; drawNotes(); };
+      area.value = editing.text;
+      area.rows = Math.min(14, editing.text.split('\n').length + 2);
+      area.maxLength = C.noteLength;
+      area.setAttribute('aria-label', 'Notiz bearbeiten');
+      area.addEventListener('input', () => { editing.text = area.value; });
+      area.addEventListener('keydown', e => {
+        if (e.isComposing) return;
+        if (e.code === 'Escape') { e.stopPropagation(); cancel(); }
+        if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+      });
+      button('Speichern', save);
+      button('Abbrechen', cancel);
+      li.append(area, row);
+      if (note.gone) li.append(part('p', 'facts', 'Diese Notiz wurde inzwischen von jemand anderem geändert oder gelöscht. Kopiert euren Text, wenn ihr ihn behalten wollt.'));
+      setTimeout(() => {
+        if (!area.isConnected) return;
+        area.focus({ preventScroll: !!editing?.caret });
+        if (editing?.caret) area.setSelectionRange(...editing.caret);
+      });
+      return li;
+    }
+    button('Bearbeiten', () => { editing = { id: note.id, text: note.text, note, sent: false }; deleting = null; setText($('notesState'), ''); drawNotes(); });
+    button(deleting === note.id ? 'Wirklich löschen?' : 'Löschen', () => {
+      if (deleting === note.id) { deleting = null; send({ t: 'noteDelete', id: note.id }); } else deleting = note.id;
+      drawNotes();
+    });
+    li.append(part('p', 'text', note.text), part('p', 'facts', note.facts), row);
+    return li;
+  }
+  // Only the texts, as in the plain file. The modern way to copy only exists with https or on localhost.
+  async function copyNotes() {
+    const text = noteList.map(n => n.text).filter(Boolean).join('\n\n');
+    let done = false;
+    try { await navigator.clipboard.writeText(text); done = true; } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      done = document.execCommand('copy');
+      area.remove();
+    }
+    setText($('notesState'), done ? 'Text kopiert' : 'Kopieren hat nicht geklappt.');
+  }
+  $('notesAll').addEventListener('click', () => showWindow('notesScreen'));
+  $('notesCopy').addEventListener('click', copyNotes);
 
   /* ---------- Why does it stutter? Checked once a second, judged like in the log of the server ---------- */
 

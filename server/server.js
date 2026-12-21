@@ -4,13 +4,16 @@
    Settings (environment variables):
      PORT  port, default 8080
      HOST  address to listen on, default 0.0.0.0 = the whole network
-     NOTES file for the developer notes (key N in the game), default dev-notes.md in the main folder
+     NOTES file for the developer notes (key N in the game), default dev-notes.md in the main folder.
+           Next to it: the same with -plain in its name, only the texts
      DATA  folder for the save and the lag log (lag.log, see monitor.js), default data/
 
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
-     join { id, two, names }   name { p, name }   note { text }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
+     join { id, two, names }   name { p, name }   note { text }   notes   noteEdit { id, text }
+     noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
      maxAll   reset   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
-   Messages to the browser: hello, places, names, state, income, replay, chat, note, stats, full (JSON) and the binary
+   Messages to the browser: hello, places, names, state, income, replay, chat, note, notes,
+   notesChanged, stats, full (JSON) and the binary
    ones in protocol.js.
 
    There is no login: whoever reaches the port may play, cheat and restart the game. */
@@ -36,7 +39,6 @@ const PING_MS = 2000, PINGS_MISSED = 5;   // whoever misses that many in a row i
 const CHAT_BURST = 5, CHAT_MS = 1500;     // that many messages at once, then one more per CHAT_MS
 const MAX_BACKLOG = 4 * 1024 * 1024;   // bytes waiting for a slow connection before it is cut
 const MAX_CONNECTIONS = 32;
-const MAX_NOTES = 1024 * 1024;      // bytes, then no more notes are taken
 
 // The same classic scripts as in the browser. They share their globals here, too.
 for (const file of ['config.js', 'mountain.js', 'protocol.js']) {
@@ -44,6 +46,7 @@ for (const file of ['config.js', 'mountain.js', 'protocol.js']) {
 }
 const createGame = require('./sim.js');
 const createMonitor = require('./monitor.js');
+const createNotes = require('./notes.js');
 
 /* ---------- Save ---------- */
 
@@ -223,36 +226,53 @@ function say(me, text) {
 
 /* ---------- Developer notes: written down while playtesting, with what was going on ---------- */
 
-const two = n => String(n).padStart(2, '0');
-function takeNote(me, text) {
-  const answer = error => send(me.ws, { t: 'note', error: error || null, file: path.basename(NOTES) });
-  if (typeof text !== 'string') return;
-  const lines = cut(text.replace(/\r\n?/g, '\n'), CONFIG.noteLength).split('\n').map(l => l.replace(new RegExp(`[${HIDDEN}]+`, 'gu'), ' ').trimEnd());
-  if (!lines.some(l => l)) return;
-  if (!mayWrite(me, 'note')) { answer('Nicht so schnell, bitte gleich noch mal speichern.'); return; }
-  let size = 0;
-  try { size = fs.statSync(NOTES).size; } catch { /* the first note creates the file */ }
-  if (size > MAX_NOTES) { answer('Die Datei mit den Notizen ist voll.'); return; }
+const { dir, name: noteName, ext } = path.parse(NOTES);
+const notes = createNotes({ file: NOTES, plain: path.join(dir, `${noteName}-plain${ext}`), old: path.join(DATA, 'dev-notes-old.md') });
+notes.refresh().catch(error => console.error(`Could not read the notes: ${error.message}`));
 
+const two = n => String(n).padStart(2, '0');
+const noteText = text => typeof text !== 'string' ? '' : cut(text.replace(/\r\n?/g, '\n'), CONFIG.noteLength).split('\n')
+  .map(l => l.replace(new RegExp(`[${HIDDEN}]+`, 'gu'), ' ').trimEnd()).join('\n').replace(/^\n+|\n+$/g, '');
+
+// job returns a promise for an error text, or for nothing if it worked
+function noteJob(me, job) {
+  const answer = error => send(me.ws, { t: 'note', error: error || null, file: path.basename(NOTES) });
+  if (!mayWrite(me, 'note')) { answer('Nicht so schnell, bitte gleich noch mal.'); return; }
+  job().then(error => {
+    answer(error);
+    broadcast(JSON.stringify({ t: 'notesChanged' }));
+  }).catch(error => {
+    console.error(`Notes: ${error.message}`);
+    answer('Der Server konnte die Notizen nicht speichern.');
+  });
+}
+function takeNote(me, raw) {
+  const text = noteText(raw);
+  if (!text) return;
   const d = new Date(), s = game.state(), p = game.players[me.slots[0]];
+  const head = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}, ${nameOf(me.slots[0])}`;
   const facts = [
     `Spielzeit ${clock(Math.floor(s.playTime))}`, `${num(game.mined / MOUNTAIN.total * 100, 2)} % abgetragen`, `Geld ${short(s.money)}`,
     `Position ${Math.floor(p.x)}/${Math.floor(p.y)}`, `${game.count()} Spieler`, `${s.level.droneCount} Drohnen`, TOOLS[s.level.toolPower].name,
     monitor.latest(me.slots[0]), s.cheat ? 'Cheat-Modus' : '', `Version ${BUILD}`,
   ].filter(Boolean).join(' · ');
-  // The text is quoted, so whatever somebody writes cannot be mistaken for the rest of the file
-  const entry = `${size ? '' : '# Sloprock: Notizen vom Testen\n\n'}## ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}, ${nameOf(me.slots[0])}\n\n`
-    + `${lines.map(l => `> ${l}`.trimEnd()).join('\n')}\n\n${facts}\n\n`;
-  fs.appendFile(NOTES, entry, error => {
-    if (error) console.error(`Could not write the note: ${error.message}`);
-    answer(error && 'Der Server konnte die Notiz nicht speichern.');
-  });
+  noteJob(me, async () => await notes.add({ head, text, facts }) ? null : 'Die Datei mit den Notizen ist voll.');
+}
+// text = null deletes the note
+function changeNote(me, id, text) {
+  if (typeof id !== 'string' || text === '') return;
+  noteJob(me, async () => await notes.change(id, text) ? null : 'Diese Notiz wurde inzwischen geändert oder gelöscht.');
 }
 
 const STATS = ['fps', 'frame', 'gap', 'ping'];
 const HANDLERS = {
   chat(me, { text }) { say(me, text); },
   note(me, { text }) { takeNote(me, text); },
+  noteEdit(me, { id, text }) { changeNote(me, id, noteText(text)); },
+  noteDelete(me, { id }) { changeNote(me, id, null); },
+  notes(me) {
+    notes.list().then(list => send(me.ws, { t: 'notes', list }), error => console.error(`Notes: ${error.message}`));
+  },
   name(me, { p, name }) { if (me.slots[p] !== undefined && mayWrite(me, 'name')) { setName(me, p, name); sendNames(); } },
   stats(me, m) {
     if (!STATS.every(k => Number.isFinite(m[k]) && m[k] >= 0) || !Number.isFinite(m.at)) return;

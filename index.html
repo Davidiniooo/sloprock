@@ -71,10 +71,21 @@
     </section>
 
     <section id="notes" aria-label="Entwicklernotiz" hidden>
-      <header><h1>Entwicklernotiz</h1><button class="close" type="button">Schließen <kbd>Esc</kbd></button></header>
+      <header><h1>Entwicklernotiz</h1><button id="notesAll" type="button">Alle Notizen</button><button class="close" type="button">Schließen <kbd>Esc</kbd></button></header>
       <textarea id="noteText" rows="6" placeholder="Was ist dir beim Testen aufgefallen?" aria-label="Notiz"></textarea>
       <p>Uhrzeit, Name, Spielzeit, Position und Spielstand kommen automatisch dazu.</p>
       <footer><button id="noteSave" type="button">Speichern <kbd>Strg Enter</kbd></button><span id="noteState" role="status"></span></footer>
+    </section>
+
+    <section id="notesScreen" class="screen" aria-label="Alle Entwicklernotizen" hidden>
+      <header>
+        <h1>Entwicklernotizen</h1>
+        <button id="notesCopy" type="button">Nur Text kopieren</button>
+        <span id="notesState" role="status"></span>
+        <button class="close" type="button">Schließen <kbd>Esc</kbd></button>
+      </header>
+      <p id="notesEmpty" hidden>Noch keine Notizen. Mit N schreibt ihr die erste.</p>
+      <ul id="noteList"></ul>
     </section>
 
     <section id="mapScreen" class="screen" aria-label="Karte" hidden>
