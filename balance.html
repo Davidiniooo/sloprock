@@ -25,7 +25,7 @@
     #controls > div { display: grid; gap: 5px; align-content: start; }
     .label { color: var(--muted); font-size: 14px; }
     .set { display: flex; gap: 2px; }
-    button {
+    button, .set a {
       padding: 7px 13px;
       border: 0;
       border-radius: 4px;
@@ -34,8 +34,9 @@
       font: inherit;
       cursor: pointer;
     }
-    button:hover { background: #bccbd5; }
-    button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    .set a { text-decoration: none; }
+    button:hover, .set a:hover { background: #bccbd5; }
+    button[aria-pressed="true"], .set a[aria-current] { background: var(--ink); color: #fff; }
     button:disabled { opacity: .45; cursor: default; }
     input[type="range"] { width: 220px; height: 36px; accent-color: var(--ink); }
     :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
@@ -87,6 +88,10 @@
     <h1>Sloprock: Balance</h1>
 
     <div id="controls">
+      <div>
+        <span class="label">Berg</span>
+        <div class="set" id="maps"></div>
+      </div>
       <div>
         <span class="label">Spieler</span>
         <div class="set" id="players" role="group" aria-label="Spieler">

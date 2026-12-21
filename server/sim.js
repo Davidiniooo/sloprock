@@ -2,37 +2,42 @@
 
 /* The rules of the game: mountain, money, upgrades, players and drones. Knows nothing about
    the network. config.js, mountain.js and protocol.js are globals, server.js loads them.
+   MOUNTAIN is the mountain being played, reset(map) and load change it.
    createGame(saved) starts from a save (see save below) or, without one, from scratch. */
 
 const C = CONFIG;
-const W = C.worldWidth, H = C.worldHeight;
 const PW = 0.7, PH = 0.9, HW = PW / 2, HH = PH / 2, EPS = 1e-4;
 const STEP = 1 / PROTOCOL.TICKS;
 const SHOP_SLACK = 0.5;     // blocks: browsers see positions slightly late, do not refuse at the edge
 const REMEMBER = 200;       // positions of this many people who left are kept
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const { origin, ore, total: totalBlocks } = MOUNTAIN;
-const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? ORES[ore[i] - 1].hp : 1);
-const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
 
 module.exports = function createGame(saved) {
   /* ---------- Mountain ---------- */
 
-  const block = new Uint8Array(W * H);    // 0 = empty, otherwise layer index + 1
-  const hp = new Float64Array(W * H);
-  const colTop = new Int16Array(W);       // topmost block of each column
-  const minedAt = new Uint16Array(W * H);   // play time in seconds when a block broke, 0 = not yet or unknown
+  let W, H, origin, ore, totalBlocks;     // of the mountain being played, see mountain.js
+  let block;      // 0 = empty, otherwise layer index + 1
+  let hp;
+  let colTop;     // topmost block of each column
+  let place;      // blocks of the original mountain, counted in reading order: the number of each cell
+  let times;      // play time in seconds when a block broke, by that number. 0 = not yet or unknown
   let minedBlocks = 0;
 
-  function resetMountain() {
+  const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? ORES[ore[i] - 1].hp : 1);
+  const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
+
+  // An untouched mountain
+  function buildWorld(map) {
+    ({ W, H, origin, ore, total: totalBlocks } = useMountain(map));
+    block = Uint8Array.from(origin);
+    hp = new Float64Array(W * H);
+    colTop = new Int16Array(W);
+    place = new Uint32Array(W * H);
+    times = new Uint16Array(totalBlocks);
     minedBlocks = 0;
-    minedAt.fill(0);
-    for (let i = 0; i < W * H; i++) {
-      block[i] = origin[i];
-      hp[i] = block[i] ? maxHp(i) : 0;
-    }
-    for (let x = 0; x < W; x++) { colTop[x] = 0; settleTop(x); }
+    for (let i = 0, k = 0; i < W * H; i++) if (block[i]) { hp[i] = maxHp(i); place[i] = k++; }
+    for (let x = 0; x < W; x++) settleTop(x);
   }
   function settleTop(x) {
     while (colTop[x] < H && !block[colTop[x] * W + x]) colTop[x]++;
@@ -63,7 +68,7 @@ module.exports = function createGame(saved) {
   let strikes = [], changes = new Map();
 
   function refreshStats() {
-    for (const u of UPGRADES) S[u.id] = u.value(level[u.id]);
+    for (const u of UPGRADES) S[u.id] = valueOf(u, level[u.id]);
   }
   const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
   const canShop = p => p.active && (S.shopAnywhere > 0 || Math.hypot(p.x - C.shopX, p.y - H) <= C.shopRadius + SHOP_SLACK);
@@ -121,7 +126,7 @@ module.exports = function createGame(saved) {
 
     block[i] = 0;
     changes.set(i, PROTOCOL.GONE);
-    minedAt[i] = clamp(Math.ceil(playTime), 1, 65535);
+    times[place[i]] = clamp(Math.ceil(playTime), 1, 65535);
     minedBlocks++;
     if (colTop[x] === y) settleTop(x);
 
@@ -311,6 +316,43 @@ module.exports = function createGame(saved) {
     }
   }
 
+  /* ---------- Orbital strike: one for everybody together ---------- */
+
+  let orbital = null;        // the one burning right now
+  let orbitalWait = 0;       // seconds until the next one
+
+  // Returns what the browsers need to draw it, or null if it is not possible
+  function fireOrbital(slot, x, y, angle) {
+    if (!S.orbital || orbital || orbitalWait > 0 || won || ![x, y, angle].every(Number.isFinite)) return null;
+    x = clamp(x, 0, W);
+    y = clamp(y, 0, H);
+    angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
+    const { from, to } = orbitalPath(H, y, angle);
+    orbital = { shot: { slot, x, y, angle, tick }, cells: orbitalCells({ W, H }, x, y, angle), from, to, next: 0, time: 0, gain: 0, shown: 0, at: 0 };
+    orbitalWait = S.orbital;
+    return orbital.shot;
+  }
+  function updateOrbital(dt) {
+    orbitalWait = clamp(orbitalWait - dt, 0, S.orbital);
+    const o = orbital;
+    if (!o) return;
+    o.time += dt;
+    const part = (o.time - C.orbitalCharge) / C.orbitalBurn, front = o.from + (o.to - o.from) * part;
+    if (part < 0) return;
+    for (; o.next < o.cells.length && (part >= 1 || o.cells[o.next].along <= front); o.next++) {
+      const { i } = o.cells[o.next];
+      if (!block[i]) continue;
+      o.gain += damage(i % W, i / W | 0, Infinity, o.shot.slot, players[o.shot.slot].team);
+      o.at = i;
+    }
+    o.shown += dt;
+    if (o.gain > 0 && (part >= 1 || o.shown >= C.laserSum)) {   // like the laser: a few sums instead of a number per block
+      strikes.push({ slot: o.shot.slot, i: o.at, dir: [0, 1], gain: o.gain, laser: true });
+      o.gain = o.shown = 0;
+    }
+    if (part >= 1) orbital = null;
+  }
+
   function moveX(p, dx) {
     p.x += dx;
     const c = Math.floor(dx > 0 ? p.x + HW : p.x - HW);
@@ -431,21 +473,18 @@ module.exports = function createGame(saved) {
   }
 
   // When each block broke, two bytes per block of the original mountain, as text
-  function packTimes() {
-    const times = Buffer.alloc(totalBlocks * 2);
-    for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { times.writeUInt16LE(minedAt[i], k); k += 2; }
-    return times.toString('base64');
-  }
+  const packTimes = () => Buffer.from(times.buffer).toString('base64');
 
   /* ---------- Saving ---------- */
 
   function save() {
     const gone = Buffer.alloc(Math.ceil(W * H / 8));
     for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
-    return { seed: C.seed, size: totalBlocks, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+    return { seed: C.seed, map: MOUNTAIN.id, size: totalBlocks, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
   }
 
   function load(d) {
+    buildWorld(d.map);
     for (const u of UPGRADES) level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
     money = +d.money || 0;
     playTime = +d.playTime || 0;
@@ -455,9 +494,9 @@ module.exports = function createGame(saved) {
       const gone = Buffer.from(d.gone, 'base64');
       for (let i = 0; i < W * H; i++) if (origin[i] && gone[i >> 3] & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
       for (let x = 0; x < W; x++) settleTop(x);
-      const times = Buffer.from(d.times || '', 'base64');
-      for (let i = 0, k = 0; times.length === totalBlocks * 2 && i < W * H; i++) {
-        if (origin[i]) { minedAt[i] = block[i] ? 0 : times.readUInt16LE(k); k += 2; }
+      const saved = Buffer.from(d.times || '', 'base64');
+      for (let i = 0; saved.length === times.byteLength && i < W * H; i++) {
+        if (origin[i] && !block[i]) times[place[i]] = saved.readUInt16LE(place[i] * 2);
       }
     }
     if (fitsMountain && d.trail && d.trail.step > 0 && Array.isArray(d.trail.points)) Object.assign(trail, d.trail);
@@ -472,13 +511,16 @@ module.exports = function createGame(saved) {
     won = minedBlocks === totalBlocks;
   }
 
-  function reset() {
+  // map = id in MAPS, without one the same mountain again
+  function reset(map = MOUNTAIN?.id) {
     for (const u of UPGRADES) level[u.id] = 0;
     money = earned = playTime = rate = earnedMark = 0;
     won = cheat = false;
     Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
     Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
-    resetMountain();
+    orbital = null;
+    orbitalWait = 0;
+    buildWorld(map);
     refreshStats();
     syncDrones();
     known.clear();
@@ -496,6 +538,7 @@ module.exports = function createGame(saved) {
     for (const p of players) if (p.active) updatePlayer(p, STEP);
     keepVisible();
     for (const d of drones) updateDrone(d, STEP);
+    updateOrbital(STEP);
     if (tick % 12) return;
     rate += ((earned - earnedMark) / (12 * STEP) - rate) * 0.06;
     if (rate < 0.05) rate = 0;
@@ -530,7 +573,9 @@ module.exports = function createGame(saved) {
     setCheat(on) { cheat = on; },
     count: () => present().length,
     world,
-    state: () => ({ money, rate, playTime, level, cheat, won }),
+    fireOrbital,
+    orbital: () => orbital && orbital.shot,
+    state: () => ({ money, rate, playTime, level, cheat, won, orbitalWait }),
     income: () => ({ playTime, series: income }),
     replay: () => ({ times: packTimes(), trail }),
     get mined() { return minedBlocks; },

@@ -28,13 +28,16 @@ body {
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #win {
   position: absolute;
-  top: 18%;
+  top: 42%;
   left: 0;
   right: 0;
   text-align: center;
   pointer-events: none;
 }
 #win:not([hidden]) { animation: appear 1.6s ease-out; }
+#win.late:not([hidden]) { animation-delay: 6.8s; animation-fill-mode: backwards; }   /* after the last animation, see drawFinale */
+.finale .hud, .finale #chat { opacity: 0; pointer-events: none; }
+.hud, #chat { transition: opacity .6s; }
 @keyframes appear { from { opacity: 0; transform: translateY(14px); } }
 @media (prefers-reduced-motion: reduce) { #win:not([hidden]) { animation: none; } }
 #win h1 { font-size: 44px; font-weight: 600; }
@@ -61,7 +64,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #startGame {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -75,7 +78,7 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover { background: #bccbd5; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover, #replayNew:hover { background: #bccbd5; }
 #shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
 kbd {
@@ -209,7 +212,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 /* Bottom left: chat. Closed it only shows new messages. */
 #chat { position: absolute; left: 12px; bottom: 12px; display: grid; justify-items: start; gap: 8px; width: min(340px, calc(50% - 24px)); pointer-events: none; }
 #chat .buttons { display: flex; gap: 6px; }
-#chatButton, #notesButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
+#chatButton, #notesButton, #orbitalButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
 #chat.open .buttons { display: none; }
 #chatLog { display: grid; gap: 4px; width: 100%; max-height: 240px; padding: 0; overflow: hidden; list-style: none; font-size: 15px; }
 #chatLog li { justify-self: start; max-width: 100%; padding: 5px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); overflow-wrap: anywhere; }
@@ -329,11 +332,37 @@ button:disabled { opacity: .45; cursor: default; }
 #tip i { width: 12px; height: 3px; border-radius: 2px; }
 /* Time-lapse at the end */
 #win button { margin: 14px auto 0; padding: 9px 16px; pointer-events: auto; }
-#replayAgain { padding: 7px 14px; font-size: 15px; }
+#win #winNew { margin-top: 6px; }
+#replayAgain, #replayNew { padding: 7px 14px; font-size: 15px; }
 #replay footer { display: flex; align-items: center; gap: 16px; font-size: 20px; }
 #replayClock { min-width: 74px; }
 #replayShare { min-width: 160px; text-align: right; }
 #replayBar { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) calc(var(--part, 0) * 100%), var(--line) 0); }
+
+/* Orbital strike (1) */
+#orbitalButton { white-space: nowrap; }
+#orbitalButton span { color: var(--muted); }
+#orbitalButton.can span { color: inherit; font-weight: 600; }
+#aimState { color: var(--muted); font-size: 16px; }
+#aimMap { touch-action: none; cursor: crosshair; }
+#orbital footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 17px; }
+#orbital p, #newGame p { color: var(--muted); font-size: 15px; }
+#aimAngle { flex: 0 1 320px; min-width: 120px; accent-color: var(--ink); }
+#aimDegrees { min-width: 44px; font-weight: 600; }
+#aimHits { color: var(--muted); }
+#aimFire, #startGame { margin-left: auto; background: var(--ink); color: #fff; }
+#aimFire:not(:disabled):hover, #startGame:hover { background: #2a3d4d; }
+#startGame { padding: 12px 22px; font-size: 19px; }
+
+/* New game: one card per size, the chosen one framed */
+#mapChoice { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-content: center; gap: 16px; }
+#mapChoice button { display: grid; gap: 3px; padding: 18px; border: 0; border-radius: 8px; background: var(--sky); color: var(--muted); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+#mapChoice button:hover { background: #d0dce4; }
+#mapChoice button[aria-pressed="true"] { box-shadow: inset 0 0 0 3px var(--ink); }
+#mapChoice svg { width: 100%; margin-bottom: 14px; fill: #9fb1be; }
+#mapChoice [aria-pressed="true"] svg { fill: var(--ink); }
+#mapChoice b { color: var(--ink); font-size: 24px; font-weight: 600; }
+#newGame footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 /* Narrow windows */
 @media (max-width: 620px) {

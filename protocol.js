@@ -8,7 +8,7 @@ const PROTOCOL = (() => {
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];    // directions a player can mine in
   const KEYS = { left: 1, right: 2, up: 4, down: 8, fire: 16 };   // bits of the pressed keys
   const TICKS = 60;                                   // steps of the game per second
-  const SCALE = 32;                                   // drone positions are sent in 1/32 blocks
+  const SCALE = 24, SHIFT = 64;                       // drone positions are sent in 1/24 blocks, from -64 to 2666
   const HEAD = 5, PLAYER = 16, DRONE = 9, STRIKE = 10, CHANGE = 5;
 
   const dirIndex = dir => DIRS.findIndex(d => d[0] === dir[0] && d[1] === dir[1]);
@@ -33,8 +33,8 @@ const PROTOCOL = (() => {
     }
     v.setUint16(o, drones.length, true); o += 2;
     for (const d of drones) {
-      v.setInt16(o, Math.round(d.x * SCALE), true);
-      v.setInt16(o + 2, Math.round(d.y * SCALE), true);
+      v.setUint16(o, Math.round((d.x + SHIFT) * SCALE), true);
+      v.setUint16(o + 2, Math.round((d.y + SHIFT) * SCALE), true);
       v.setInt16(o + 4, d.shotX, true);
       v.setInt16(o + 6, d.shotY, true);
       v.setUint8(o + 8, d.shot ? 1 : 0);
@@ -71,7 +71,7 @@ const PROTOCOL = (() => {
     let n = v.getUint16(o, true);
     for (o += 2; n > 0; n--, o += DRONE) {
       s.drones.push({
-        x: v.getInt16(o, true) / SCALE, y: v.getInt16(o + 2, true) / SCALE,
+        x: v.getUint16(o, true) / SCALE - SHIFT, y: v.getUint16(o + 2, true) / SCALE - SHIFT,
         shotX: v.getInt16(o + 4, true), shotY: v.getInt16(o + 6, true), shot: v.getUint8(o + 8) === 1,
       });
     }

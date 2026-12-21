@@ -4,7 +4,6 @@
    pressed keys there and draws what comes back. */
 (() => {
   const C = CONFIG;
-  const W = C.worldWidth, H = C.worldHeight;
   const PW = 0.7, PH = 0.9, HH = PH / 2;
   // Seconds the picture lags behind the server, so that late messages do not jerk. Adapts to the connection.
   const DELAY_MIN = 0.025, DELAY_MAX = 0.2, DELAY_SPARE = 0.02;
@@ -15,10 +14,27 @@
 
   /* ---------- Mountain ---------- */
 
-  const { hash, origin, ore, snow, total: totalBlocks } = MOUNTAIN;   // origin = untouched state
-  const block = Uint8Array.from(origin);  // 0 = empty, otherwise layer index + 1
-  const hurt = new Uint8Array(W * H);     // damage, 0 to PROTOCOL.GONE
+  let W, H, hash, origin, ore, snow, totalBlocks;   // the mountain being played, origin = untouched state
+  let block;               // 0 = empty, otherwise layer index + 1
+  let hurt;                // damage, 0 to PROTOCOL.GONE
+  let minedAt;             // for the time-lapse: play time when each block broke, 0 = not yet or unknown
   let minedBlocks = 0;
+
+  function loadMountain(id) {
+    ({ W, H, hash, origin, ore, snow, total: totalBlocks } = useMountain(id));
+    block = Uint8Array.from(origin);
+    hurt = new Uint8Array(W * H);
+    minedAt = new Uint16Array(W * H);
+    minedBlocks = 0;
+  }
+  loadMountain();
+  // The server plays on another mountain than this browser shows
+  function changeMap(id) {
+    if (id === MOUNTAIN.id) return;
+    loadMountain(id);
+    sizeMaps();
+    refreshStats();
+  }
 
   function solid(x, y) {
     if (y >= H || x < 0 || x >= W) return true;
@@ -30,9 +46,10 @@
   const level = {};
   const S = {};            // current value of every upgrade variable
   let money = 0, playTime = 0, rate = 0, won = false, cheat = false;
+  let orbitalWait = 0;     // seconds until the next orbital strike
 
   function refreshStats() {
-    for (const u of UPGRADES) S[u.id] = u.value(level[u.id]);
+    for (const u of UPGRADES) S[u.id] = valueOf(u, level[u.id]);
   }
   const costOf = u => costAt(u, level[u.id]);
   const canAfford = cost => cheat || money >= cost;
@@ -100,10 +117,17 @@
     sendKeys();
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu') || typing()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu') || isOpen('newGame') || typing()) return;
     KEYMAPS.forEach((keys, i) => {
       const k = keys[e.code], p = playerOf(i);
       if (!k) return;
+      if (isOpen('orbital')) {   // the keys aim now
+        if (k === 'buy' && e.target.tagName === 'BUTTON') return;
+        if (k !== 'buy') aim.keys.add(k);
+        else if (!e.repeat) fireOrbital();
+        e.preventDefault();
+        return;
+      }
       // In the shop the buyer's keys move through the skill tree
       if (isOpen('shop') && p === buyer) {
         if (k === 'buy' && e.target.tagName === 'BUTTON') return;   // the button handles it itself
@@ -120,10 +144,10 @@
     });
   });
   addEventListener('keyup', e => {
-    KEYMAPS.forEach((keys, i) => { if (keys[e.code]) held[i].delete(keys[e.code] === 'buy' ? 'fire' : keys[e.code]); });
+    KEYMAPS.forEach((keys, i) => { aim.keys.delete(keys[e.code]); if (keys[e.code]) held[i].delete(keys[e.code] === 'buy' ? 'fire' : keys[e.code]); });
     sendKeys();
   });
-  addEventListener('blur', () => releaseKeys());
+  addEventListener('blur', () => { aim.keys.clear(); releaseKeys(); });
 
   /* ---------- Connection ---------- */
 
@@ -168,6 +192,8 @@
     hello(m) {
       if (build && build !== m.build) { location.reload(); return; }   // the server was updated
       build = m.build;
+      changeMap(m.map);
+      orbital = m.orbital;
       address = m.address;
       queue.length = arrivals.length = 0;
       shift = null;
@@ -181,15 +207,24 @@
       showHistory(m.chat);
       restartLag();
     },
+    building() { showNotice('Der Berg wird aufgebaut …'); },
+    map(m) {
+      changeMap(m.map);
+      orbital = null;
+      finale.time = Infinity;
+      showNotice(null);
+      restartLag();
+    },
+    orbital(m) { orbital = m; },
     places(m) { sentKeys.fill(0, m.slots.length); setPlaces(m.slots); },
     state(m) {
       Object.assign(level, m.level);
-      ({ money, rate, playTime, won, cheat } = m);
+      ({ money, rate, playTime, won, cheat, orbitalWait } = m);
       refreshStats();
       if (won !== wasOver) {
+        if (won && wasOver === false) startFinale();   // only for those who are there
         if (won) win();
-        else { $('win').hidden = true; if (isOpen('replay')) showWindow(null); }
-        if (won && wasOver === false) finale.time = 0;   // the effect is only for those who are there
+        else { $('win').hidden = true; finale.time = Infinity; if (isOpen('replay')) showWindow(null); }
         // The time-lapse starts on its own, once per page and end of a game
         clearTimeout(replayTimer);
         if (!won) replayed = false;
@@ -219,6 +254,7 @@
   let delay = DELAY_MIN + DELAY_SPARE;   // what this connection needs to run smoothly
   let shift = null;        // what is added to our clock to get the moment that is drawn
   const drones = [];
+  let drawnTime = 0;       // moment that is drawn, in the time of the server
 
   function receive(buffer) {
     if (PROTOCOL.typeOf(buffer) === PROTOCOL.WORLD) { applyWorld(PROTOCOL.decodeWorld(buffer)); return; }
@@ -285,7 +321,7 @@
     const goal = Math.max(...arrivals) - delay;
     if (shift === null || Math.abs(goal - shift) > 0.5) shift = goal;
     else shift += clamp(goal - shift, -0.3 * dt, 0.1 * dt);
-    const now = performance.now() / 1000 + shift;
+    const now = drawnTime = performance.now() / 1000 + shift;
     if (!queue[0].started) { queue[0].started = true; apply(queue[0], false); }
     while (queue.length > 1 && queue[1].time <= now) reach(queue[1], false);
     const [from, to = from] = queue;
@@ -358,38 +394,127 @@
     if (floats.length > 40) floats.splice(0, floats.length - 40);
   }
 
-  /* ---------- The mountain is gone: calm rings, and the last dust in the colours of the rock rises ---------- */
+  /* ---------- The mountain is gone: it appears once more, and all of it is pressed into a single diamond ----------
+     First its outline draws itself, then its blocks light up, layer by layer from the top they
+     fly to one point, and there the diamond opens with a ring. Drawn over the whole window. */
 
-  const finale = { time: Infinity };
+  const finale = { time: Infinity, parts: [], line: [] };
   const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const DIAMOND = ORES[ORES.length - 1];
+  const FINALE_PARTS = 1500;                        // about this many squares stand for the mountain
+  const ease = t => t * t * (3 - 2 * t);
+  const phase = (from, to) => clamp((finale.time - from) / (to - from), 0, 1);
 
-  function drawFinale(left, width) {
-    const t = finale.time / C.finaleSeconds;
-    if (t >= 1 || calmMotion.matches) return;
-    const cx = left + width / 2, cy = vh * 0.42, reach = Math.hypot(width, vh) / 2;
+  function startFinale() {
+    if (calmMotion.matches) return;
+    const step = Math.max(1, Math.round(Math.sqrt(totalBlocks / FINALE_PARTS)));
+    finale.time = 0;
+    finale.step = step;
+    finale.parts = [];
+    finale.line = [];
+    let peak = H;
+    for (let x = 0; x < W; x += step) {
+      let top = 0;
+      while (top < H && !origin[top * W + x]) top++;
+      peak = Math.min(peak, top);
+      finale.line.push([x, top]);
+      for (let y = H - 1 - (step >> 1); y >= top; y -= step) {
+        finale.parts.push({ x: x + 0.5, y: y + 0.5, color: blockColor(y * W + x), wait: hash(x, y, 11), turn: hash(x, y, 12) - 0.5 });
+      }
+    }
+    finale.peak = peak;
+    showWindow(null);
+    $('stage').classList.add('finale');
+  }
+  function updateFinale(dt) {
+    finale.time += dt;
+    if (finale.time > C.finaleSeconds + 0.6) $('stage').classList.remove('finale');
+  }
+
+  function drawFinale() {
+    if (finale.time > C.finaleSeconds + 0.5) return;
+    const s = Math.min(vw * 0.72 / W, vh * 0.5 / (H - finale.peak)), ox = vw / 2 - W * s / 2, ground = vh * 0.78, oy = ground - H * s;
+    const cx = vw / 2, cy = vh * 0.3, unit = Math.min(vw, vh);
+    const gather = p => 2.3 + 2.2 * ((p.y - finale.peak) / (H - finale.peak)) + 0.5 * p.wait;   // when a square takes off
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(left, 0, width, vh);
-    ctx.clip();
-    ctx.strokeStyle = '#ffffff';
-    for (let n = 0; n < 3; n++) {
-      const part = clamp((t - n * 0.12) / 0.7, 0, 1);
-      if (part <= 0 || part >= 1) continue;
-      ctx.globalAlpha = (1 - part) ** 1.5;
-      ctx.lineWidth = (5 - n) * dpr;
+    ctx.globalAlpha = Math.min(phase(0, 0.9), 1 - phase(C.finaleSeconds, C.finaleSeconds + 0.5));
+    ctx.fillStyle = '#eef3f6';
+    ctx.fillRect(0, 0, vw, vh);
+    const shown = ctx.globalAlpha;
+
+    // Outline and ground, from left to right
+    const drawn = ease(phase(0.4, 1.9)), count = Math.ceil(finale.line.length * drawn), left = 1 - phase(3.2, 5.2);
+    if (count > 1 && left > 0) {
+      ctx.globalAlpha = shown * left;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.arc(cx, cy, reach * (1 - (1 - part) ** 3), 0, 7);
+      for (const [x, top] of finale.line.slice(0, count)) ctx.lineTo(ox + x * s, oy + top * s);
       ctx.stroke();
     }
-    for (let n = 0; n < 60; n++) {
-      const part = clamp((t - hash(n, 0, 11) * 0.45) / 0.55, 0, 1);
-      if (part <= 0 || part >= 1) continue;
-      const size = (4 + 8 * hash(n, 1, 11)) * dpr * (1 - part * 0.5);
-      ctx.globalAlpha = Math.sin(part * Math.PI) * 0.8;
-      ctx.fillStyle = rgb(LAYERS[n % LAYERS.length].color, 1.1);
-      ctx.fillRect(left + hash(n, 2, 11) * width, vh * (1 - part * (0.35 + 0.5 * hash(n, 3, 11))), size, size);
+
+    // The squares
+    const size = finale.step * s;
+    let landed = 0;
+    for (const p of finale.parts) {
+      const x = ox + p.x * s, y = oy + p.y * s, start = gather(p), way = phase(start, start + 1.5), seen = phase(1 + 0.9 * p.x / W + 0.3 * p.wait, 1.6 + 0.9 * p.x / W + 0.3 * p.wait);
+      if (way >= 1) { landed++; continue; }
+      if (!seen) continue;
+      const k = way * way * way, swing = Math.sin(way * Math.PI) * p.turn * unit * 0.35, z = size * (1 - 0.8 * k) * (way ? 0.86 : 1) * seen;
+      ctx.globalAlpha = shown * seen;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(lerp(x, cx, k) + swing - z / 2, lerp(y, cy, k) - Math.abs(swing) * 0.4 - z / 2, z, z);
+    }
+
+    // The diamond grows with every square that arrives, and opens when it is complete
+    const part = landed / finale.parts.length, open = phase(6.5, 7.3), ring = phase(6.5, 8.3);
+    if (part > 0) {
+      const pulse = 1 + 0.03 * Math.sin(finale.time * 14) * (1 - open), r = unit * (0.012 + 0.05 * part + 0.03 * Math.sin(open * Math.PI / 2) + 0.03 * Math.sin(open * Math.PI)) * pulse;
+      if (ring > 0 && ring < 1) {
+        ctx.strokeStyle = DIAMOND.color;
+        for (const [far, width] of [[0.75, 3], [0.5, 1.5]]) {
+          ctx.globalAlpha = shown * (1 - ring) ** 1.5;
+          ctx.lineWidth = width * dpr;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + unit * far * (1 - (1 - ring) ** 3), 0, 7);
+          ctx.stroke();
+        }
+        // Eight fine rays
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.globalAlpha = shown * (1 - ring) ** 2;
+        ctx.beginPath();
+        for (let n = 0; n < 8; n++) {
+          const a = n * Math.PI / 4 + Math.PI / 8, near = r * 1.5 + unit * 0.1 * ring, end = near + unit * 0.05 * Math.sin(ring * Math.PI);
+          ctx.moveTo(cx + Math.cos(a) * near, cy + Math.sin(a) * near);
+          ctx.lineTo(cx + Math.cos(a) * end, cy + Math.sin(a) * end);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = shown;
+      drawGem(cx, cy, r);
     }
     ctx.restore();
+  }
+  // Cut diamond: the outline of the ore with its facets
+  function drawGem(cx, cy, r) {
+    const P = ([x, y]) => [cx + (x - 0.5) * r * 2.3, cy + (y - 0.52) * r * 2.3];
+    const area = (points, color) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const p of points) ctx.lineTo(...P(p));
+      ctx.closePath();
+      ctx.fill();
+    };
+    const [a, b, c, d, e] = DIAMOND.shape[0], m = [0.36, 0.42], n = [0.64, 0.42], top = [0.5, 0.2];
+    area([a, b, c, d, e], DIAMOND.color);
+    area([a, m, e], '#d9fbff');
+    area([a, top, m], '#b6f7ff');
+    area([m, top, n], '#ffffff');
+    area([n, c, d], '#4fd3e6');
+    area([b, c, n], '#6fe0f0');
+    area([e, m, d], '#6fe6f5');
   }
 
   /* ---------- Colours ---------- */
@@ -464,7 +589,7 @@
     const s = cam.s;
     if (cam.k <= 0) {
       drawView(cam.x, cam.y, 0, vw, s);
-      drawFinale(0, vw);
+      drawFinale();
       return;
     }
     const k = cam.k * cam.k * (3 - 2 * cam.k), half = Math.round(vw / 2);
@@ -472,13 +597,13 @@
       const who = side === 0 ? cam.left : 1 - cam.left, own = cam.own[who];
       const jointX = cam.x + (side ? 1 : -1) * vw / 4 / s, width = side ? vw - half : half;
       drawView(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), side * half, width, s);
-      drawFinale(side * half, width);
       if (cam.flash > 0) drawGlow(side * half, width, players[who].color, cam.flash);
     }
     ctx.globalAlpha = k;
     ctx.fillStyle = '#eef3f6';
     ctx.fillRect(half - 2 * dpr, 0, 4 * dpr, vh);
     ctx.globalAlpha = 1;
+    drawFinale();
   }
 
   // Each half glows from its edge in the colour of its player
@@ -562,6 +687,7 @@
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
     for (const p of people) if (p.active && p.firing) drawBeam(p, ox, oy, s);
+    drawOrbital(ctx, x => ox + x * s, y => oy + y * s, s);
     // Our own players last, so that nobody standing in the same place covers them
     for (const p of people) if (p.active && !players.includes(p)) drawPlayer(p, ox, oy, s);
     for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
@@ -797,10 +923,8 @@
   /* ---------- Maps ---------- */
 
   const map = $('map'), mapCtx = map.getContext('2d');
-  const MAP_TOP = 8;
+  const MAP_TOP = 5;
   const mapLayer = document.createElement('canvas');
-  map.width = mapLayer.width = W;
-  map.height = mapLayer.height = H - MAP_TOP;
   const mapLayerCtx = mapLayer.getContext('2d');
 
   const GONE = '#dbe4ea';
@@ -809,9 +933,27 @@
     g.fillRect(i % W, (i / W | 0) - MAP_TOP, 1, 1);
   }
   const paintMap = i => paintBlock(mapLayerCtx, i, !block[i]);
-  function paintWholeMap() {
-    mapLayerCtx.clearRect(0, 0, W, H);
-    for (let i = 0; i < W * H; i++) if (origin[i]) paintMap(i);
+  // The whole mountain at once, pixel by pixel. Block by block a large one would take seconds.
+  const pixel = css => {
+    const [r, g, b] = css[0] === '#' ? [1, 3, 5].map(at => parseInt(css.slice(at, at + 2), 16)) : css.match(/\d+/g).map(Number);
+    return (255 << 24 | b << 16 | g << 8 | r) >>> 0;
+  };
+  function paintAll(g, isGone) {
+    const image = g.createImageData(W, H - MAP_TOP), pixels = new Uint32Array(image.data.buffer), skip = MAP_TOP * W;
+    const rock = PALETTE.map(p => pixel(p.fill[1])), ores = ORES.map(o => pixel(o.color)), white = pixel(SNOW.fill[1]), gone = pixel(GONE);
+    for (let i = skip; i < W * H; i++) {
+      if (origin[i]) pixels[i - skip] = isGone(i) ? gone : ore[i] ? ores[ore[i] - 1] : snow[i] ? white : rock[origin[i] - 1];
+    }
+    g.putImageData(image, 0, 0);
+  }
+  const paintWholeMap = () => paintAll(mapLayerCtx, i => !block[i]);
+  // Everything whose size depends on the mountain
+  function sizeMaps() {
+    for (const c of [map, mapLayer, replayLayer]) { c.width = W; c.height = H - MAP_TOP; }
+    mapRows = H - MAP_TOP + 6;
+    Object.assign(mapView, { zoom: 1, x: W / 2, y: mapRows / 2 });
+    Object.assign(aim, { x: C.mountainLeft + (C.mountainPeakX - C.mountainLeft) * MOUNTAIN.scale, y: H * 0.6, angle: 0 });
+    paintWholeMap();
   }
   function drawMap() {
     mapCtx.clearRect(0, 0, W, H);
@@ -825,6 +967,7 @@
       mapCtx.fillStyle = p.color;
       mapCtx.fillRect(p.x - z / 2, p.y - MAP_TOP - z * 0.8, z, z);
     }
+    drawOrbital(mapCtx, x => x, y => y - MAP_TOP, 1);
   }
 
   // The same map in full size. mapView = zoom (1 = whole mountain) and centre in map pixels.
@@ -835,12 +978,12 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     return [w, h];
   }
-  const MAP_ROWS = H - MAP_TOP + 6;   // including some ground
-  const mapView = { zoom: 1, x: W / 2, y: MAP_ROWS / 2 };
+  let mapRows = 1;         // including some ground
+  const mapView = { zoom: 1, x: 0, y: 0 };
 
   function mapScale() {
     const [w, h] = fitCanvas(bigMap);
-    let fit = Math.min(w / W, h / MAP_ROWS);
+    let fit = Math.min(w / W, h / mapRows);
     if (fit >= 2) fit = Math.floor(fit);
     const most = Math.max(1, C.mapMaxBlock * dpr / fit);
     mapView.zoom = clamp(mapView.zoom, 1, most);
@@ -849,7 +992,7 @@
   function clampMapView({ w, h, s }) {
     const limit = (v, size, seen) => seen >= size ? size / 2 : clamp(v, seen / 2, size - seen / 2);
     mapView.x = limit(mapView.x, W, w / s);
-    mapView.y = limit(mapView.y, MAP_ROWS, h / s);
+    mapView.y = limit(mapView.y, mapRows, h / s);
   }
   // Zooms around a point of the canvas, so that the block under it stays there
   function zoomMap(factor, px = bigMap.width / 2, py = bigMap.height / 2) {
@@ -889,7 +1032,7 @@
     $('zoomIn').disabled = mapView.zoom >= most;
 
     g.clearRect(0, 0, w, h);
-    g.imageSmoothingEnabled = false;
+    g.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
     g.drawImage(mapLayer, ox, oy, W * s, (H - MAP_TOP) * s);
     g.fillStyle = GROUND;
     g.fillRect(0, ground, w, 6 * s);
@@ -900,11 +1043,12 @@
     g.fillRect(X(C.shopX - 3), Y(H - 3.5), 6 * s, 1.2 * s);
     g.textAlign = 'center';
     g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
-    g.fillText('Shop', X(C.shopX), Y(H - 3.5) - 7 * dpr);
+    g.fillText('Shop', Math.max(X(C.shopX), Math.min(ox, 0) + 18 * dpr), Y(H - 3.5) - 7 * dpr);   // not cut off on a large map
     const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
     const crowd = people.filter(p => p.active);
     for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color, crowd.length > 1 ? names[p.slot] || String(p.slot + 1) : '');
+    drawOrbital(g, X, Y, s);
   }
   function markPlayer(g, x, foot, s, color, label = '') {
     const w = Math.max(PW * s, 6 * dpr), h = w * 1.25;
@@ -933,9 +1077,8 @@
 
   /* ---------- Time-lapse of the whole game ---------- */
 
-  // When each block broke (0 = not yet or unknown) and where everybody was: one point every
-  // trail.step seconds, x and y of every slot, null = not playing. The server sends both on request.
-  const minedAt = new Uint16Array(W * H);
+  // Where everybody was: one point every trail.step seconds, x and y of every slot, null = not
+  // playing. The server sends it on request, together with minedAt.
   let trail = { from: 0, step: 1, points: [] };
 
   const requestReplay = () => send({ t: 'replay' });
@@ -951,8 +1094,6 @@
 
   const replayMap = $('replayMap'), replayCtx = replayMap.getContext('2d');
   const replayLayer = document.createElement('canvas');
-  replayLayer.width = W;
-  replayLayer.height = H - MAP_TOP;
   const replayLayerCtx = replayLayer.getContext('2d');
   const replay = { order: [], end: 0, done: 0, part: 0 };   // order = blocks as they broke, done = already shown
 
@@ -960,14 +1101,13 @@
     const times = atob(data.times);
     for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { minedAt[i] = times.charCodeAt(k) | times.charCodeAt(k + 1) << 8; k += 2; }
     trail = data.trail;
-    replay.order = [];
-    replayLayerCtx.clearRect(0, 0, W, H);
-    for (let i = 0; i < W * H; i++) {
-      if (!origin[i]) continue;
-      if (minedAt[i]) replay.order.push(i);
-      paintBlock(replayLayerCtx, i, !block[i] && !minedAt[i]);   // unknown time: missing from the start
-    }
-    replay.order.sort((a, b) => minedAt[a] - minedAt[b]);
+    paintAll(replayLayerCtx, i => !block[i] && !minedAt[i]);   // unknown time: missing from the start
+    // Sorted by time: count the blocks of each second, then every block knows its place
+    const place = new Uint32Array(65537);
+    for (let i = 0; i < W * H; i++) if (minedAt[i]) place[minedAt[i] + 1]++;
+    for (let t = 1; t < place.length; t++) place[t] += place[t - 1];
+    replay.order = new Uint32Array(place[65536]);
+    for (let i = 0; i < W * H; i++) if (minedAt[i]) replay.order[place[minedAt[i]]++] = i;
     if (!replay.order.length) return;
     replay.end = minedAt[replay.order[replay.order.length - 1]];
     replay.done = replay.part = 0;
@@ -984,10 +1124,10 @@
 
     const before = replay.done ? minedAt[order[replay.done - 1]] : 0, after = replay.done < n ? minedAt[order[replay.done]] : end;
     const t = clamp(end * (2 * replay.part - replay.done / n), before, after);
-    const [w, h] = fitCanvas(replayMap), g = replayCtx, s = Math.min(w / W, h / MAP_ROWS);
-    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - MAP_ROWS * s) / 2), ground = oy + (H - MAP_TOP) * s;
+    const [w, h] = fitCanvas(replayMap), g = replayCtx, s = Math.min(w / W, h / mapRows);
+    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - mapRows * s) / 2), ground = oy + (H - MAP_TOP) * s;
     g.clearRect(0, 0, w, h);
-    g.imageSmoothingEnabled = false;
+    g.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
     g.drawImage(replayLayer, ox, oy, W * s, (H - MAP_TOP) * s);
     g.fillStyle = GROUND;
     g.fillRect(0, ground, w, 6 * s);
@@ -1007,6 +1147,162 @@
       if (e.detail) $(id).blur();
     });
   }
+
+  /* ---------- Orbital strike: aimed on a map (key 1), burns from the sky to the ground ---------- */
+
+  const aimMap = $('aimMap'), aimCtx = aimMap.getContext('2d');
+  const AIM_SKY = 34;                 // rows of sky above the world, there the thin beams meet
+  const aim = { x: 0, y: 0, angle: 0, keys: new Set(), hold: 0, fired: false, view: null };
+  let orbital = null;                 // the one burning: { slot, x, y, angle, tick }
+
+  const orbitalTime = () => drawnTime - orbital.tick / PROTOCOL.TICKS;
+  const orbitalReady = () => S.orbital > 0 && !orbital && orbitalWait <= 0 && !won;
+
+  /* After the Death Star: thin beams meet in one point above the mountain, from there the thick
+     one shoots down. X and Y turn blocks into pixels, s = pixels per block. */
+  function drawOrbital(g, X, Y, s) {
+    if (!orbital) return;
+    const { x, y, angle } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle), t = orbitalTime();
+    if (t < 0) return;
+    const charge = Math.min(1, t / C.orbitalCharge), part = clamp((t - C.orbitalCharge) / C.orbitalBurn, 0, 1);
+    const fade = 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1), wide = C.orbitalWidth, flicker = 0.94 + Math.random() * 0.12;
+    const at = (along, side = 0) => [X(x + dx * along + dy * side), Y(y + dy * along - dx * side)];
+    const line = (a, b, width, color, alpha) => {
+      g.globalAlpha = alpha;
+      g.strokeStyle = color;
+      g.lineWidth = Math.max(width * s, width * 0.5 * dpr);
+      g.beginPath();
+      g.moveTo(...a);
+      g.lineTo(...b);
+      g.stroke();
+    };
+    const dot = (along, r, color, alpha) => {
+      g.globalAlpha = alpha;
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(...at(along), Math.max(r * s, r * 0.5 * dpr), 0, 7);
+      g.fill();
+    };
+    g.save();
+    for (const side of [-17, -11, -5, 5, 11, 17]) {
+      const start = at(from - 26 + Math.abs(side) * 0.3, side), end = at(from), reach = ease(charge);
+      const tip = [lerp(start[0], end[0], reach), lerp(start[1], end[1], reach)];
+      line(start, tip, 0.9, C.orbitalColor, 0.5 * fade);
+      line(start, tip, 0.3, '#ffffff', 0.9 * fade);
+    }
+    const front = lerp(from, to, part);
+    if (part > 0) {
+      line(at(from), at(front), wide * 1.5 * flicker * fade, C.orbitalColor, 0.25 * fade);
+      line(at(from), at(front), wide * fade, C.orbitalColor, 0.85 * fade);
+      line(at(from), at(front), wide * 0.45 * flicker * fade, '#ffffff', fade);
+      dot(front, wide * 0.85 * flicker, C.orbitalColor, 0.5 * fade);
+      dot(front, wide * 0.5 * flicker, '#ffffff', 0.95 * fade);
+    }
+    dot(from, wide * (0.2 + 0.55 * charge) * flicker, C.orbitalColor, 0.6 * fade * charge);
+    dot(from, wide * (0.1 + 0.3 * charge) * flicker, '#ffffff', fade * charge);
+    g.restore();
+  }
+
+  function fireOrbital() {
+    if (orbitalReady() && send({ t: 'orbital', p: 0, x: aim.x, y: aim.y, angle: aim.angle })) aim.fired = true;
+  }
+  function updateAim(dt) {
+    if (orbital && orbitalTime() > C.orbitalCharge + C.orbitalBurn + C.orbitalFade) {
+      orbital = null;
+      if (aim.fired && isOpen('orbital')) showWindow(null);   // seen how it hits, back to the game
+      aim.fired = false;
+    }
+    if (!isOpen('orbital')) { aim.keys.clear(); return; }
+    // A short press moves by about a block, holding gets faster
+    aim.hold = aim.keys.size ? aim.hold + dt : 0;
+    const has = k => aim.keys.has(k) ? 1 : 0, speed = Math.min(W / 3, 15 + 260 * aim.hold ** 2);
+    aim.x = clamp(aim.x + (has('right') - has('left')) * speed * dt, 0, W);
+    turnAim((has('up') - has('down')) * Math.min(45, 12 + 60 * aim.hold) * dt);
+    drawAim();
+  }
+  function turnAim(by) { aim.angle = clamp(aim.angle + by, -C.orbitalAngle, C.orbitalAngle); }
+
+  function drawAim() {
+    const [w, h] = fitCanvas(aimMap), g = aimCtx, rows = H + AIM_SKY + 6, s = Math.min(w / W, h / rows);
+    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - rows * s) / 2) + AIM_SKY * s, X = x => ox + x * s, Y = y => oy + y * s;
+    aim.view = { ox, oy, s };
+    g.clearRect(0, 0, w, h);
+    g.imageSmoothingEnabled = s < 1;
+    g.drawImage(mapLayer, ox, Y(MAP_TOP), W * s, (H - MAP_TOP) * s);
+    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle), half = C.orbitalWidth / 2, ready = orbitalReady();
+    if (!orbital) {   // where it would hit
+      const at = (along, side) => [X(aim.x + dx * along + dy * side), Y(aim.y + dy * along - dx * side)];
+      g.fillStyle = ready ? C.orbitalColor : '#8fa3b3';
+      g.globalAlpha = 0.55;
+      g.beginPath();
+      for (const p of [at(from, -half), at(from, half), at(to, half), at(to, -half)]) g.lineTo(...p);
+      g.fill();
+      g.globalAlpha = 1;
+      g.lineWidth = 2 * dpr;
+      for (const [r, color] of [[9, '#ffffff'], [7, INK]]) {
+        g.strokeStyle = color;
+        g.beginPath();
+        g.arc(X(aim.x), Y(aim.y), r * dpr, 0, 7);
+        g.stroke();
+      }
+    }
+    g.fillStyle = GROUND;
+    g.fillRect(0, Y(H), w, 6 * s);
+    for (const p of people) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
+    drawOrbital(g, X, Y, s);
+
+    const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
+    setText($('aimHits'), `trifft ${hit.toLocaleString('de-DE')} Blöcke`);
+    setText($('aimDegrees'), `${num(aim.angle, 0)}°`.replace('-0', '0').replace('-', '−'));
+    if (document.activeElement !== $('aimAngle')) $('aimAngle').value = aim.angle;
+    setText($('aimState'), !S.orbital ? 'Noch nicht freigeschaltet. Ihr bekommt ihn im Shop.' : orbital ? 'Feuer!' : orbitalWait > 0 ? `Lädt noch ${Math.ceil(orbitalWait)} s` : won ? 'Der Berg ist weg.' : 'Bereit');
+    $('aimFire').disabled = !ready;
+  }
+  const pointAim = e => {
+    const { ox, oy, s } = aim.view;
+    aim.x = clamp((e.offsetX * dpr - ox) / s, 0, W);
+    aim.y = clamp((e.offsetY * dpr - oy) / s, 0, H);
+  };
+  aimMap.addEventListener('pointerdown', e => { aimMap.setPointerCapture(e.pointerId); pointAim(e); });
+  aimMap.addEventListener('pointermove', e => { if (aimMap.hasPointerCapture(e.pointerId)) pointAim(e); });
+  aimMap.addEventListener('wheel', e => { e.preventDefault(); turnAim(-Math.sign(e.deltaY) * 2); }, { passive: false });
+  $('aimAngle').min = -C.orbitalAngle;
+  $('aimAngle').max = C.orbitalAngle;
+  $('aimAngle').addEventListener('input', () => { aim.angle = +$('aimAngle').value; });
+  $('aimAngle').addEventListener('change', () => $('aimAngle').blur());   // gives the keys back
+  $('aimFire').addEventListener('click', e => { fireOrbital(); if (e.detail) $('aimFire').blur(); });
+
+  /* ---------- New game: choose the size of the mountain ---------- */
+
+  let chosenMap = null;
+  function buildMapChoice() {
+    const shapes = MAPS.map(mountainShape), widest = Math.max(...shapes.map(m => m.W)), highest = Math.max(...shapes.map(m => m.H));
+    MAPS.forEach((m, k) => {
+      const { W: w, H: h, heights } = shapes[k], el = document.createElement('button');
+      el.type = 'button';
+      el.dataset.map = m.id;
+      // All of them at the same scale, so the sizes can be compared
+      const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, el);
+      const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
+      svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }, picture);
+      for (const [tag, text] of [['b', m.name], ['span', `${m.blocks === totalBlocks ? '' : 'rund '}${m.blocks.toLocaleString('de-DE')} Blöcke`], ['span', m.info]]) {
+        const part = document.createElement(tag);
+        part.textContent = text;
+        el.append(part);
+      }
+      el.addEventListener('click', () => chooseMap(m.id));
+      $('mapChoice').append(el);
+    });
+  }
+  function chooseMap(id) {
+    chosenMap = id;
+    for (const el of $('mapChoice').children) el.setAttribute('aria-pressed', String(el.dataset.map === id));
+  }
+  $('startGame').addEventListener('click', () => {
+    if (!send({ t: 'reset', map: chosenMap })) return;
+    showWindow(null);
+  });
+  for (const id of ['newGameButton', 'winNew', 'replayNew']) $(id).addEventListener('click', () => showWindow('newGame'));
 
   /* ---------- Income chart ---------- */
 
@@ -1235,11 +1531,11 @@
       el.style.setProperty('--level', (l / u.max).toFixed(3));
       if (link) link.classList.toggle('open', open);
     }
-    const u = shown, l = level[u.id], max = l >= u.max, now = u.show(u.value(l), l);
+    const u = shown, l = level[u.id], max = l >= u.max, now = u.show(valueOf(u, l), l);
     setText($('upName'), u.name);
     setText($('upLevel'), `Stufe ${l} von ${u.max}`);
     setText($('upInfo'), u.info);
-    setText($('upValue'), max ? now : now + ' → ' + u.show(u.value(l + 1), l + 1));
+    setText($('upValue'), max ? now : now + ' → ' + u.show(valueOf(u, l + 1), l + 1));
     const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
     setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
     setText($('upKey'), buyer === players[1] ? 'Enter' : 'Leertaste');
@@ -1261,7 +1557,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1269,13 +1565,13 @@
       $(win).hidden = win !== id;
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
     }
-    if (id === 'menu') releaseKeys();
+    if (['menu', 'orbital', 'newGame'].includes(id)) releaseKeys();
+    if (id === 'newGame') chooseMap(MOUNTAIN.id);
     if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
     if (id === 'incomeScreen') send({ t: 'income' });
     if (id === 'notesScreen') openNotes();
     if (id === 'notes') { releaseKeys(); setText($('noteState'), ''); $('noteText').focus(); }
     else if (document.activeElement === $('noteText')) $('noteText').blur();
-    disarmReset();
     if (id) updatePanel();
   }
   const toggleWindow = id => showWindow(isOpen(id) ? null : id);
@@ -1315,7 +1611,8 @@
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing()) return;
     // Esc closes whatever is open, otherwise it opens the menu
     if (e.code === 'Escape') showWindow(Object.keys(WINDOWS).some(isOpen) ? null : 'menu');
-    if (isOpen('menu')) return;
+    if (isOpen('menu') || isOpen('newGame')) return;
+    if (e.code === 'Digit1' || e.code === 'Numpad1') toggleWindow('orbital');
     if (e.code === 'KeyE') toggleShop(players[0]);
     if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
     if (e.code === 'KeyM') toggleWindow('mapScreen');
@@ -1339,10 +1636,10 @@
   /* ---------- Chat ---------- */
 
   const chatInput = $('chatInput');
-  const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !document.activeElement.closest('[hidden]');
+  const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range' && !document.activeElement.closest('[hidden]');
 
   function openChat() {
-    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen'].some(isOpen)) showWindow(null);   // they would cover it
+    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen', 'orbital', 'newGame'].some(isOpen)) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
     $('chatButton').hidden = true;
@@ -1615,6 +1912,9 @@
     updateMenu();
     updateLag();
     $('intro').hidden = minedBlocks >= 8;
+    $('orbitalButton').hidden = !S.orbital;
+    $('orbitalButton').classList.toggle('can', orbitalReady());
+    setText($('orbitalState'), orbital ? 'feuert' : orbitalWait > 0 ? `${Math.ceil(orbitalWait)} s` : 'bereit');
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
@@ -1659,25 +1959,8 @@
     $('replayButton').hidden = false;
     $('winText').textContent = $('replayText').textContent = `${totalBlocks.toLocaleString('de-DE')} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
     $('win').hidden = false;
+    $('win').classList.toggle('late', finale.time === 0);
   }
-
-  /* ---------- Restart ---------- */
-
-  // Restarting takes two clicks, so nothing gets lost by accident
-  let resetArmed = false;
-  function disarmReset() {
-    resetArmed = false;
-    $('reset').textContent = 'Für alle neu starten';
-  }
-  $('reset').addEventListener('click', () => {
-    if (!resetArmed) {
-      resetArmed = true;
-      $('reset').textContent = 'Wirklich für alle neu starten?';
-      return;
-    }
-    send({ t: 'reset' });
-    showWindow(null);
-  });
 
   /* ---------- Main loop ---------- */
 
@@ -1691,8 +1974,9 @@
     lag.drawn = real;
     playBack(dt);
     updateLooks(dt);
+    updateAim(dt);
     updateEffects(dt);
-    finale.time += dt;
+    updateFinale(dt);
     updateCamera(dt);
     if (isOpen('shop')) placeShop();
     render();
@@ -1713,7 +1997,8 @@
 
   for (const u of UPGRADES) level[u.id] = 0;
   refreshStats();
-  paintWholeMap();
+  sizeMaps();
+  buildMapChoice();
   buildTree();
   buildLayerLegend();
   buildIncomeTable();
@@ -1724,7 +2009,10 @@
 
   // For the console: a look at what this browser knows. Changing anything here changes nothing on the server.
   window.GAME = {
-    people, drones, level, stats: S, cam, mapView, block, hurt, send, replay: requestReplay,
+    people, drones, level, stats: S, cam, mapView, aim, send, replay: requestReplay, finale: startFinale,
+    get block() { return block; },
+    get hurt() { return hurt; },
+    get orbital() { return orbital; },
     get players() { return players; },
     get money() { return money; },
     get mined() { return minedBlocks; },

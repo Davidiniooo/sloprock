@@ -11,8 +11,8 @@
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names }   name { p, name }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   reset   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
-   Messages to the browser: hello, places, names, state, income, replay, chat, note, notes,
+     maxAll   reset { map }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+   Messages to the browser: hello, building, map, places, names, state, orbital, income, replay, chat, note, notes,
    notesChanged, stats, full (JSON) and the binary
    ones in protocol.js.
 
@@ -37,7 +37,7 @@ const STATE_EVERY = 12;            // ticks between two states (money, levels)
 const SAVE_MS = 10000;
 const PING_MS = 2000, PINGS_MISSED = 5;   // whoever misses that many in a row is gone
 const CHAT_BURST = 5, CHAT_MS = 1500;     // that many messages at once, then one more per CHAT_MS
-const MAX_BACKLOG = 4 * 1024 * 1024;   // bytes waiting for a slow connection before it is cut
+const MAX_BACKLOG = 16 * 1024 * 1024;   // bytes waiting for a slow connection before it is cut
 const MAX_CONNECTIONS = 32;
 
 // The same classic scripts as in the browser. They share their globals here, too.
@@ -57,7 +57,7 @@ function openGame() {
   if (!fs.existsSync(SAVE)) return createGame();
   try {
     const saved = JSON.parse(fs.readFileSync(SAVE, 'utf8'));
-    if (saved.seed !== CONFIG.seed || saved.size !== MOUNTAIN.total) {
+    if (saved.seed !== CONFIG.seed || saved.size !== useMountain(saved.map).total) {
       const copy = path.join(DATA, `save-old-mountain-${stamp()}.json`);
       fs.copyFileSync(SAVE, copy);
       console.warn(`The mountain has changed, only money and upgrades are kept. Old save: ${copy}`);
@@ -174,7 +174,7 @@ function join(ws, { id, two, names: wanted }) {
   me.names = Array.isArray(wanted) ? wanted.slice(0, 2) : [];
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
-  send(ws, { t: 'hello', build: BUILD, slots: me.slots, address: addresses()[0] || null, state: game.state(), chat, names });
+  send(ws, { t: 'hello', build: BUILD, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names });
   ws.send(game.world());
   connections.add(me);
   sendNames();
@@ -289,14 +289,22 @@ const HANDLERS = {
   buy(me, { p, id }) { if (me.slots[p] !== undefined && game.buy(me.slots[p], id)) sendState(); },
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
-  reset() {
+  orbital(me, { p, x, y, angle }) {
+    const shot = me.slots[p] === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
+    if (!shot) return;
+    broadcast(JSON.stringify({ t: 'orbital', ...shot }));
+    sendState();
+  },
+  reset(me, { map }) {
+    broadcast(JSON.stringify({ t: 'building' }));   // a large mountain takes a moment, here and in the browsers
     unsaved = true;
     saveNow();
     // One step back, in case somebody restarted by accident
     if (fs.existsSync(SAVE)) fs.copyFileSync(SAVE, path.join(DATA, 'save-before-restart.json'));
-    game.reset();
+    game.reset(MAPS.some(m => m.id === map) ? map : undefined);
     unsaved = true;
     saveNow();
+    broadcast(JSON.stringify({ t: 'map', map: MOUNTAIN.id }));
     broadcast(game.world());
     sendState();
   },

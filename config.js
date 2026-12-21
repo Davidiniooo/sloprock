@@ -10,7 +10,7 @@
 const CONFIG = {
   seed: 7,
 
-  // World (everything in blocks)
+  // World (everything in blocks). Sizes are those of the medium map, see MAPS and mountainShape.
   worldWidth: 700,
   worldHeight: 280,       // row where the indestructible ground starts
   mountainLeft: 30,
@@ -34,6 +34,15 @@ const CONFIG = {
   laserRampLevel: 5,      // from this level on it follows laserRamp instead of its value
   laserColors: ['#08b8d8', '#3d7bff', '#2bff5a', '#a04dff', '#ff3dbe'],   // one per level
   laserRamp: [[0, 0.5], [1, 1], [3, 2], [5, 40]],   // [seconds held, speed compared to the pickaxe], exponential in between
+
+  // Orbital strike: comes from the sky and burns through everything down to the ground
+  orbitalWidth: 6,        // blocks
+  orbitalAngle: 60,       // at most this many degrees away from vertical
+  orbitalTop: -6,         // row in which the thin beams meet
+  orbitalCharge: 1.4,     // seconds until the beam starts
+  orbitalBurn: 1.8,       // seconds from the sky to the ground
+  orbitalFade: 0.7,
+  orbitalColor: '#2bff5a',
 
   // Chat
   chatLength: 200,        // characters per message
@@ -60,7 +69,7 @@ const CONFIG = {
   historyMax: 60,         // at most this many bars
 
   // The end: first the effect, then the time-lapse
-  finaleSeconds: 4.5,     // from the last block to the time-lapse
+  finaleSeconds: 9,       // from the last block to the time-lapse
   replaySeconds: 25,      // how long it plays
   trailStep: 2,           // seconds between two recorded player positions
   trailMax: 1500,         // at most this many, then every second one is dropped
@@ -69,6 +78,15 @@ const CONFIG = {
   luckMultiplier: 5,      // a lucky find pays this many times the normal value
   teamRadius: 10,         // distance within which the team bonus applies
 };
+
+/* Sizes of the mountain to choose from in a new game. scale = width and height compared to the
+   medium one. blocks = what comes out, shown in the menu. Changing a scale discards saved mountains. */
+const MAPS = [
+  { id: 'small',  name: 'Klein',  scale: 0.431, blocks: 14400,  info: 'Ein Fünftel so groß' },
+  { id: 'medium', name: 'Mittel', scale: 1,     blocks: 71881,  info: 'Der normale Berg' },
+  { id: 'large',  name: 'Groß',   scale: 3.229, blocks: 720000, info: 'Zehnmal so groß' },
+];
+const mapOf = id => MAPS.find(m => m.id === id) || MAPS[1];
 
 /* Layers from the outside in. depth = distance to the surface. */
 const LAYERS = [
@@ -86,17 +104,11 @@ const LAYERS = [
    shape: polygons in a block of size 1. Each ore has its own, so that nobody depends on the colour.
    shine: a lighter part on top. */
 const ORES = [
-  { name: 'Kupfer',    hp: 1.3, value: 6,  chance: [70, 40, 25, 18, 14, 10], color: '#c8703a',
+  { name: 'Kupfer',  hp: 1.3, value: 6,  chance: [100, 90, 74, 62, 50, 45], color: '#c8703a',
     shape: [[[.3, .3], [.7, .3], [.7, .7], [.3, .7]]] },
-  { name: 'Stalagmit', hp: 1.5, value: 9,  chance: [30, 40, 33, 27, 24, 22], color: '#f0a3b8',
-    shape: [[[.14, .86], [.3, .42], [.46, .86]], [[.38, .86], [.6, .12], [.84, .86]]] },
-  { name: 'Gold',      hp: 1.5, value: 11, chance: [0, 20, 27, 27, 25, 25], color: '#f5c518',
-    shape: [[[.3, .24], [.8, .24], [.7, .44], [.2, .44]], [[.3, .56], [.8, .56], [.7, .76], [.2, .76]]] },
-  { name: 'Smaragd',   hp: 1.7, value: 14, chance: [0, 0, 15, 20, 22, 22], color: '#22c76a',
+  { name: 'Smaragd', hp: 1.7, value: 14, chance: [0, 10, 26, 38, 44, 46], color: '#22c76a',
     shape: [[[.36, .18], [.64, .18], [.8, .36], [.8, .64], [.64, .82], [.36, .82], [.2, .64], [.2, .36]]] },
-  { name: 'Amethyst',  hp: 2,   value: 20, chance: [0, 0, 0, 8, 12, 15], color: '#a060ff',
-    shape: [[[.5, .1], [.64, .3], [.6, .86], [.4, .86], [.36, .3]], [[.18, .4], [.3, .5], [.36, .86], [.22, .86]], [[.82, .4], [.7, .5], [.64, .86], [.78, .86]]] },
-  { name: 'Diamant',   hp: 3,   value: 60, chance: [0, 0, 0, 0, 3, 6], color: '#8af4ff',
+  { name: 'Diamant', hp: 3,   value: 60, chance: [0, 0, 0, 0, 6, 9], color: '#8af4ff',
     shape: [[[.28, .2], [.72, .2], [.92, .42], [.5, .88], [.08, .42]]], shine: [[.28, .2], [.5, .42], [.08, .42]] },
 ];
 
@@ -161,6 +173,29 @@ function laserPower(t) {
   return a * (b / a) ** ((t - t0) / (t1 - t0));
 }
 
+/* The orbital strike goes through the point x, y. angle = degrees from vertical, positive = it comes
+   from the left. "along" is the way on the beam, 0 at that point and growing downwards. */
+function orbitalPath(H, y, angle) {
+  const a = angle * Math.PI / 180, cos = Math.cos(a);
+  return {
+    dx: Math.sin(a), dy: cos,
+    from: (CONFIG.orbitalTop - y) / cos,
+    to: (H - y) / cos + CONFIG.orbitalWidth / 2 * Math.abs(Math.tan(a)),
+  };
+}
+// All cells it burns, in the order in which it reaches them: [{ i, along }]
+function orbitalCells({ W, H }, x, y, angle) {
+  const { dx, dy } = orbitalPath(H, y, angle), half = CONFIG.orbitalWidth / 2, cells = [];
+  for (let row = 0; row < H; row++) {
+    const v = row + 0.5 - y, middle = x + v * dx / dy, reach = half / dy + 1;
+    for (let col = Math.max(0, Math.floor(middle - reach)); col < W && col <= middle + reach; col++) {
+      const u = col + 0.5 - x, side = u * dy - v * dx;
+      if (side >= -half && side < half) cells.push({ i: row * W + col, along: u * dx + v * dy });
+    }
+  }
+  return cells.sort((a, b) => a.along - b.along);
+}
+
 /* ---------- Upgrades ----------
    One upgrade = one variable.
    value(level) is the current value, show(value, level) its text.
@@ -168,7 +203,8 @@ function laserPower(t) {
    Price of the next level = cost * growth^level, rounded to two digits (costAt).
    needs: [id, level] = locked until that other upgrade has this level.
    at: [column, row] in the skill tree. A line connects it to the upgrade in needs.
-   icon: SVG path, drawn as a line in a 24 x 24 box. */
+   icon: SVG path, drawn as a line in a 24 x 24 box.
+   perMap: the value grows with maps larger than the medium one, see valueOf. */
 const UPGRADES = [
   // Mining
   { id: 'hitDamage',  group: 'Abbau', name: 'Schlagkraft',     info: 'Grundschaden pro Schlag, vor dem Werkzeug.',
@@ -187,6 +223,10 @@ const UPGRADES = [
     value: l => l && 1 + 0.25 * Math.min(l, 4), show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 400000, growth: 2.2,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
+  { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   info: 'Taste 1: Ziel und Winkel auf der Karte wählen und feuern. Der Strahl aus dem All ist 6 Blöcke breit und brennt durch jedes Gestein bis zum Boden. Ihr teilt ihn euch, der Wert ist die Ladezeit.',
+    value: l => l && 140 - 20 * l, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 5, cost: 1000000, growth: 2,
+    needs: ['toolPower', 4], at: [4, 1], icon: 'M12 2v11M8 2l4 4 4-4M5 13.5l2.5 2M19 13.5l-2.5 2M3 21h18M9 18l3-3 3 3' },
+
   // Player
   { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',
     value: l => 5 + 0.7 * l,       show: v => num(v) + ' Bl./s', max: 12, cost: 25,  growth: 2.6,
@@ -200,8 +240,8 @@ const UPGRADES = [
   { id: 'jetpack',    group: 'Spieler', name: 'Jetpack',       info: 'Hoch gedrückt halten zum Fliegen. Wert ist das Flugtempo in jede Richtung.',
     value: l => l && 8 + 4 * l,    show: v => v ? num(v) + ' Bl./s' : 'keins', max: 4, cost: 5000000, growth: 1.7,
     needs: ['jumpHeight', 4], at: [0, 2], icon: 'M12 2c3.5 3 4.5 7 4.5 11h-9C7.5 9 8.5 5 12 2zM7.5 10L4 16h4M16.5 10l3.5 6h-4M10 17v4M14 17v4' },
-  { id: 'jetTank',    group: 'Spieler', name: 'Jetpack-Tank',  info: 'So viele Sekunden könnt ihr am Stück fliegen.',
-    value: l => 1.5 + 0.75 * l,    show: v => num(v, 2) + ' s',  max: 8,  cost: 500000, growth: 1.3,
+  { id: 'jetTank',    group: 'Spieler', name: 'Jetpack-Tank',  info: 'So viele Sekunden könnt ihr am Stück fliegen. Ganz ausgebaut reicht es vom Shop bis zum Gipfel.',
+    value: l => 1.5 + 3.5 * l,     show: v => num(v) + ' s', perMap: true, max: 8,  cost: 500000, growth: 1.3,
     needs: ['jetpack', 1], at: [0, 1], icon: 'M7 7h10v14H7zM10 7V3h4v4M7 14h10' },
   { id: 'jetCharge',  group: 'Spieler', name: 'Tank-Ladezeit', info: 'So viele Sekunden dauert es, bis ein leerer Tank wieder voll ist.',
     value: l => 5 * 0.85 ** l,     show: v => num(v) + ' s',     max: 8,  cost: 500000, growth: 1.3,
@@ -235,6 +275,9 @@ const UPGRADES = [
     value: l => 0.2 * l,           show: pct,                    max: 5,  cost: 10000, growth: 6,
     needs: ['droneCount', 3], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
 ];
+
+// Current value of upgrade u at level l on the map being played (mountain.js)
+const valueOf = (u, l) => u.value(l) * (u.perMap ? Math.max(1, MOUNTAIN.scale) : 1);
 
 // Price of the level after level l
 function costAt(u, l) {

@@ -5,6 +5,9 @@
    Uses the same config.js and mountain.js as the game, so it never goes stale.
    ------------------------------------------------------------------ */
 
+// Which mountain: ?map=small, medium or large
+useMountain(new URLSearchParams(globalThis.location?.search).get('map'));
+
 const MODEL = (() => {
   const SPLASH_TARGETS = 4;    // of the 8 neighbours, on average this many are still solid rock
   const DRONE_FLIGHT = 0.4;    // flying to the next block costs a drone this many shots (measured over a whole mountain)
@@ -25,7 +28,7 @@ const MODEL = (() => {
   }
 
   const hits = (hp, power) => Math.ceil(hp / power - 1e-9);
-  const statsOf = level => Object.fromEntries(UPGRADES.map(u => [u.id, u.value(level[u.id])]));
+  const statsOf = level => Object.fromEntries(UPGRADES.map(u => [u.id, valueOf(u, level[u.id])]));
   const noLevels = () => Object.fromEntries(UPGRADES.map(u => [u.id, 0]));
   const powerOf = S => S.hitDamage * S.toolPower;
   const multOf = (S, players) =>
@@ -154,6 +157,7 @@ const MODEL = (() => {
   async function readSave() {
     try {
       const d = await (await fetch('save.json')).json();
+      if (mapOf(d.map).id !== MOUNTAIN.id) { location.search = `?map=${mapOf(d.map).id}&save`; return null; }   // comes back here
       const s = fresh();
       for (const u of UPGRADES) s.level[u.id] = Math.max(0, Math.min(u.max, d.level[u.id] | 0));
       s.money = +d.money || 0;
@@ -319,7 +323,7 @@ const MODEL = (() => {
       ['Geld pro Block', `Wert der Schicht (${ORES.map(o => `${o.name} × ${o.value}`).join(', ')}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
       ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
       ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
-      ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) fehlt, weil er davon abhängt, wie lange ihr ihn haltet.'],
+      ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) und der Orbitalschlag fehlen, weil sie davon abhängen, wie ihr sie einsetzt.'],
     ];
     for (const [term, text] of lines) {
       const dt = document.createElement('dt'), dd = document.createElement('dd');
@@ -360,7 +364,16 @@ const MODEL = (() => {
   $('startSave').addEventListener('click', async () => { state = await readSave() || state; update(); });
   addEventListener('resize', () => showCurves());
 
+  for (const m of MAPS) {
+    const a = document.createElement('a');
+    a.href = `?map=${m.id}`;
+    a.textContent = m.name;
+    if (m.id === MOUNTAIN.id) a.setAttribute('aria-current', 'true');
+    $('maps').append(a);
+  }
+
   buildUpgrades();
   buildFormulas();
   update();
+  if (new URLSearchParams(location.search).has('save')) $('startSave').click();
 })();
