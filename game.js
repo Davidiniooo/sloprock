@@ -136,6 +136,7 @@
   wantTwo = stored(browser, TWO_KEY) === '1';
 
   let socket = null, build = null, wasOver = null, address = null;
+  let replayTimer = 0, replayed = false;
 
   function send(message) {
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
@@ -188,8 +189,11 @@
       if (won !== wasOver) {
         if (won) win();
         else { $('win').hidden = true; if (isOpen('replay')) showWindow(null); }
-        // First a moment for the empty view. Not for somebody who joins after the end.
-        if (won && wasOver === false) setTimeout(requestReplay, 2500);
+        if (won && wasOver === false) finale.time = 0;   // the effect is only for those who are there
+        // The time-lapse starts on its own, once per page and end of a game
+        clearTimeout(replayTimer);
+        if (!won) replayed = false;
+        else if (!replayed) replayTimer = setTimeout(() => { if (won) { replayed = true; requestReplay(); } }, C.finaleSeconds * 1000);
         wasOver = won;
       }
       updatePanel();
@@ -251,7 +255,7 @@
       if (!t.laser) people[t.slot].swing = 1;
       if (quiet) continue;
       if (!t.laser) burst(x + 0.5 - t.dir[0] * 0.5, y + 0.5 - t.dir[1] * 0.5, blockColor(t.i), 2);
-      if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), life: 1 });
+      if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), color: ore[t.i] ? oreOf(t.i).color : '#ffffff', life: 1 });
     }
     for (const [i, damage] of s.changes) {
       hurt[i] = damage;
@@ -310,9 +314,9 @@
     for (const d of drones) d.fire = Math.max(0, d.fire - dt * 6);
   }
 
-  // The beam of the highest level is pink and grows with its power
+  // Each level has its colour. The beam of the highest one also grows with its power.
   const hotLaser = () => level.laser >= C.laserRampLevel;
-  const beamColor = () => hotLaser() ? HOT_BEAM : BEAM;
+  const beamColor = () => C.laserColors[clamp(level.laser, 1, C.laserColors.length) - 1];
   const beamWidth = p => !hotLaser() ? 1 : 0.5 + 2 * Math.log(laserPower(p.held) / laserPower(0)) / Math.log(laserPower(Infinity) / laserPower(0));
 
   // Where the beam of p ends: x, y and the block i it burns, -1 = none, it goes on to the edge of the world
@@ -354,10 +358,44 @@
     if (floats.length > 40) floats.splice(0, floats.length - 40);
   }
 
+  /* ---------- The mountain is gone: calm rings, and the last dust in the colours of the rock rises ---------- */
+
+  const finale = { time: Infinity };
+  const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  function drawFinale(left, width) {
+    const t = finale.time / C.finaleSeconds;
+    if (t >= 1 || calmMotion.matches) return;
+    const cx = left + width / 2, cy = vh * 0.42, reach = Math.hypot(width, vh) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, 0, width, vh);
+    ctx.clip();
+    ctx.strokeStyle = '#ffffff';
+    for (let n = 0; n < 3; n++) {
+      const part = clamp((t - n * 0.12) / 0.7, 0, 1);
+      if (part <= 0 || part >= 1) continue;
+      ctx.globalAlpha = (1 - part) ** 1.5;
+      ctx.lineWidth = (5 - n) * dpr;
+      ctx.beginPath();
+      ctx.arc(cx, cy, reach * (1 - (1 - part) ** 3), 0, 7);
+      ctx.stroke();
+    }
+    for (let n = 0; n < 60; n++) {
+      const part = clamp((t - hash(n, 0, 11) * 0.45) / 0.55, 0, 1);
+      if (part <= 0 || part >= 1) continue;
+      const size = (4 + 8 * hash(n, 1, 11)) * dpr * (1 - part * 0.5);
+      ctx.globalAlpha = Math.sin(part * Math.PI) * 0.8;
+      ctx.fillStyle = rgb(LAYERS[n % LAYERS.length].color, 1.1);
+      ctx.fillRect(left + hash(n, 2, 11) * width, vh * (1 - part * (0.35 + 0.5 * hash(n, 3, 11))), size, size);
+    }
+    ctx.restore();
+  }
+
   /* ---------- Colours ---------- */
 
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
-  const ORE = '#6fe0e4', SEEKER = '#ff3030', BEAM = '#2bff5a', HOT_BEAM = '#ff3dbe', INK = '#16242f';
+  const ORE = '#6fe0e4', SEEKER = '#ff3030', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
   const SHADES = [0.94, 0.98, 1.02, 1.07];
   const PALETTE = LAYERS.map(l => ({
@@ -367,7 +405,8 @@
   }));
   const SNOW = { fill: ['#f1f6f9', '#f5f9fb', '#f9fbfd', '#fdfefe'], edge: '#dbe6ed', light: '#ffffff' };
   const paletteOf = i => snow[i] ? SNOW : PALETTE[origin[i] - 1];
-  const blockColor = i => ore[i] ? ORE : paletteOf(i).fill[2];
+  const oreOf = i => ORES[ore[i] - 1];   // undefined = plain rock
+  const blockColor = i => ore[i] ? oreOf(i).color : paletteOf(i).fill[2];
 
   /* ---------- Camera: one view while both players fit in, otherwise split ---------- */
 
@@ -425,6 +464,7 @@
     const s = cam.s;
     if (cam.k <= 0) {
       drawView(cam.x, cam.y, 0, vw, s);
+      drawFinale(0, vw);
       return;
     }
     const k = cam.k * cam.k * (3 - 2 * cam.k), half = Math.round(vw / 2);
@@ -432,6 +472,7 @@
       const who = side === 0 ? cam.left : 1 - cam.left, own = cam.own[who];
       const jointX = cam.x + (side ? 1 : -1) * vw / 4 / s, width = side ? vw - half : half;
       drawView(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), side * half, width, s);
+      drawFinale(side * half, width);
       if (cam.flash > 0) drawGlow(side * half, width, players[who].color, cam.flash);
     }
     ctx.globalAlpha = k;
@@ -488,11 +529,7 @@
           ctx.fillStyle = pal.light;
           ctx.fillRect(px, py, pw - gap, lip);
         }
-        if (ore[i]) {
-          const o = Math.round(s * 0.32);
-          ctx.fillStyle = ORE;
-          ctx.fillRect(px + o, py + o, pw - gap - o * 2, ph - gap - o * 2);
-        }
+        if (ore[i]) drawOre(oreOf(i), px, py, pw - gap, ph - gap);
       }
     }
 
@@ -538,10 +575,24 @@
     for (const f of floats) {
       ctx.globalAlpha = Math.min(1, f.life * 2);
       ctx.strokeText(f.text, ox + f.x * s, oy + f.y * s);
+      ctx.fillStyle = f.color;
       ctx.fillText(f.text, ox + f.x * s, oy + f.y * s);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
+  }
+
+  function drawOre(kind, px, py, w, h) {
+    const area = points => {
+      ctx.beginPath();
+      for (const [x, y] of points) ctx.lineTo(px + x * w, py + y * h);
+      ctx.fill();
+    };
+    ctx.fillStyle = kind.color;
+    kind.shape.forEach(area);
+    if (!kind.shine) return;
+    ctx.fillStyle = '#ffffff';
+    area(kind.shine);
   }
 
   // Stand at the start: 4 blocks wide, on the ground
@@ -754,7 +805,7 @@
 
   const GONE = '#dbe4ea';
   function paintBlock(g, i, gone) {
-    g.fillStyle = gone ? GONE : ore[i] ? ORE : paletteOf(i).fill[1];
+    g.fillStyle = gone ? GONE : ore[i] ? oreOf(i).color : paletteOf(i).fill[1];
     g.fillRect(i % W, (i / W | 0) - MAP_TOP, 1, 1);
   }
   const paintMap = i => paintBlock(mapLayerCtx, i, !block[i]);
@@ -871,7 +922,7 @@
     g.fillText(label, x, foot - h - 5 * dpr);
   }
   function buildLayerLegend() {
-    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ['Erz', ORE], ['Abgetragen', GONE]];
+    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ...ORES.map(o => [o.name, o.color]), ['Abgetragen', GONE]];
     for (const [name, color] of entries) {
       const li = document.createElement('li'), key = document.createElement('i');
       key.style.background = color;
@@ -1641,6 +1692,7 @@
     playBack(dt);
     updateLooks(dt);
     updateEffects(dt);
+    finale.time += dt;
     updateCamera(dt);
     if (isOpen('shop')) placeShop();
     render();

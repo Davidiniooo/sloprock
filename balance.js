@@ -10,16 +10,17 @@ const MODEL = (() => {
   const DRONE_FLIGHT = 0.4;    // flying to the next block costs a drone this many shots (measured over a whole mountain)
   const SEEKER_FLIGHT = 0.7;   // the same for seekers, which fly further because they ignore the way
 
-  const layers = LAYERS.map(l => ({ ...l, count: 0, ores: 0 }));
+  const layers = LAYERS.map(l => ({ ...l, count: 0, ores: ORES.map(() => 0) }));
   MOUNTAIN.origin.forEach((o, i) => {
     if (!o) return;
     layers[o - 1].count++;
-    layers[o - 1].ores += MOUNTAIN.ore[i];
+    if (MOUNTAIN.ore[i]) layers[o - 1].ores[MOUNTAIN.ore[i] - 1]++;
   });
   for (const l of layers) {
-    l.oreShare = l.ores / l.count;
-    l.meanValue = l.value * (1 + l.oreShare * (CONFIG.oreValue - 1));
-    l.totalHp = l.hp * (l.count + l.ores * (CONFIG.oreHp - 1));
+    l.oreShare = l.ores.reduce((a, n) => a + n, 0) / l.count;
+    // What the layer consists of: plain rock and each ore, with its share
+    l.kinds = [{ share: 1 - l.oreShare, hp: l.hp, value: l.value }, ...ORES.map((o, k) => ({ share: l.ores[k] / l.count, hp: l.hp * o.hp, value: l.value * o.value }))].filter(k => k.share);
+    l.meanValue = l.kinds.reduce((a, k) => a + k.share * k.value, 0);
     l.totalValue = l.count * l.meanValue;
   }
 
@@ -31,7 +32,7 @@ const MODEL = (() => {
     S.valueMult * (1 + S.luck * (CONFIG.luckMultiplier - 1)) * (players > 1 ? 1 + S.teamBonus : 1);
 
   // Average over plain and ore blocks of a layer. rate(hp) = blocks per second.
-  const mean = (l, rate) => 1 / ((1 - l.oreShare) / rate(l.hp) + l.oreShare / rate(l.hp * CONFIG.oreHp));
+  const mean = (l, rate) => 1 / l.kinds.reduce((a, k) => a + k.share / rate(k.hp), 0);
 
   // Blocks per second of one player who never stops
   const playerRate = (S, l) => mean(l, hp => {
@@ -310,12 +311,12 @@ const MODEL = (() => {
     const C = CONFIG;
     const lines = [
       ['Schaden pro Schlag', 'Schlagkraft × Werkzeug'],
-      ['Schläge pro Block', `Härte ÷ Schaden, aufgerundet. Erz ist ${num(C.oreHp)}-mal so hart.`],
+      ['Schläge pro Block', `Härte ÷ Schaden, aufgerundet. Erz ist härter: ${ORES.map(o => `${o.name} × ${num(o.hp)}`).join(', ')}.`],
       ['Blöcke/s pro Spieler', 'Schlagtempo ÷ Schläge, aber höchstens das Lauftempo'],
       ['mit Flächenschaden', `dazu ${M.SPLASH_TARGETS} × Schlagtempo ÷ Schläge der Nachbarblöcke, aber höchstens 3 × Lauftempo. Im Schnitt sind ${M.SPLASH_TARGETS} der 8 Nachbarn noch da.`],
       ['mit Laserbohrer', 'Blöcke/s × Laserbohrer'],
       ['Blöcke/s der Drohnen', `Anzahl × Drohnentempo ÷ (Schläge + ${num(M.DRONE_FLIGHT)}). Die Schläge zählen mit Schaden × Drohnenkraft, die ${num(M.DRONE_FLIGHT)} ist der Flug zum nächsten Block (mit Zielsuche ${num(M.SEEKER_FLIGHT)}).`],
-      ['Geld pro Block', `Wert der Schicht (Erz × ${C.oreValue}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
+      ['Geld pro Block', `Wert der Schicht (${ORES.map(o => `${o.name} × ${o.value}`).join(', ')}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
       ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
       ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
       ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) fehlt, weil er davon abhängt, wie lange ihr ihn haltet.'],

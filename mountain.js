@@ -24,7 +24,7 @@ const MOUNTAIN = (() => {
   }
 
   const origin = new Uint8Array(W * H);   // 0 = air, otherwise layer index + 1
-  const ore = new Uint8Array(W * H);
+  const ore = new Uint8Array(W * H);      // 0 = plain rock, otherwise index in ORES + 1
   const snow = new Uint8Array(W * H);
   let total = 0;
 
@@ -61,6 +61,22 @@ const MOUNTAIN = (() => {
     ore[i] = noise(x / 2.6, y / 2.6, 4) > 0.83 ? 1 : 0;
     snow[i] = depth[i] <= 3 && y < H - C.snowLine + (noise(x / 7, 0, 5) - 0.5) * 26 ? 1 : 0;
     total++;
+  }
+
+  // Each connected nest becomes one kind of ore, drawn by the chances in the layer where it starts
+  const nests = Uint8Array.from(ore);
+  for (let i = 0; i < W * H; i++) {
+    if (!nests[i]) continue;
+    const chances = ORES.map(o => o.chance[origin[i] - 1]);
+    let pick = hash(i % W, i / W | 0, 6) * chances.reduce((a, v) => a + v, 0), kind = 0;
+    while (kind < ORES.length - 1 && pick >= chances[kind]) pick -= chances[kind++];
+    const nest = [i];
+    nests[i] = 0;
+    while (nest.length) {
+      const j = nest.pop(), x = j % W;
+      ore[j] = kind + 1;
+      for (const n of [x > 0 ? j - 1 : -1, x < W - 1 ? j + 1 : -1, j - W, j + W]) if (nests[n]) { nests[n] = 0; nest.push(n); }
+    }
   }
 
   return { hash, origin, ore, snow, total };

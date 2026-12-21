@@ -32,6 +32,7 @@ const CONFIG = {
   laserCharge: 0.5,       // seconds of holding the key until it burns
   laserSum: 0.4,          // seconds of income that are shown as one number
   laserRampLevel: 5,      // from this level on it follows laserRamp instead of its value
+  laserColors: ['#08b8d8', '#3d7bff', '#2bff5a', '#a04dff', '#ff3dbe'],   // one per level
   laserRamp: [[0, 0.5], [1, 1], [3, 2], [5, 40]],   // [seconds held, speed compared to the pickaxe], exponential in between
 
   // Chat
@@ -58,7 +59,8 @@ const CONFIG = {
   historyStep: 5,         // seconds per bar
   historyMax: 60,         // at most this many bars
 
-  // Time-lapse at the end
+  // The end: first the effect, then the time-lapse
+  finaleSeconds: 4.5,     // from the last block to the time-lapse
   replaySeconds: 25,      // how long it plays
   trailStep: 2,           // seconds between two recorded player positions
   trailMax: 1500,         // at most this many, then every second one is dropped
@@ -66,8 +68,6 @@ const CONFIG = {
   // Economy
   luckMultiplier: 5,      // a lucky find pays this many times the normal value
   teamRadius: 10,         // distance within which the team bonus applies
-  oreHp: 1.5,             // ore: hardness and value relative to its layer
-  oreValue: 8,
 };
 
 /* Layers from the outside in. depth = distance to the surface. */
@@ -78,6 +78,26 @@ const LAYERS = [
   { name: 'Granit',   depth: 50, hp: 1500,  value: 22,   color: [60, 80, 99] },
   { name: 'Basalt',   depth: 78, hp: 14000, value: 60,   color: [40, 58, 75] },
   { name: 'Kern',     depth: 108, hp: 140000, value: 170, color: [22, 36, 49] },
+];
+
+/* Ores, from common to precious. Each nest in the rock is one kind.
+   hp, value: compared to the rock around it, so the same ore pays more further inside.
+   chance: how often in each layer, from the outside in, compared to the other ores there.
+   shape: polygons in a block of size 1. Each ore has its own, so that nobody depends on the colour.
+   shine: a lighter part on top. */
+const ORES = [
+  { name: 'Kupfer',    hp: 1.3, value: 6,  chance: [70, 40, 25, 18, 14, 10], color: '#c8703a',
+    shape: [[[.3, .3], [.7, .3], [.7, .7], [.3, .7]]] },
+  { name: 'Stalagmit', hp: 1.5, value: 9,  chance: [30, 40, 33, 27, 24, 22], color: '#f0a3b8',
+    shape: [[[.14, .86], [.3, .42], [.46, .86]], [[.38, .86], [.6, .12], [.84, .86]]] },
+  { name: 'Gold',      hp: 1.5, value: 11, chance: [0, 20, 27, 27, 25, 25], color: '#f5c518',
+    shape: [[[.3, .24], [.8, .24], [.7, .44], [.2, .44]], [[.3, .56], [.8, .56], [.7, .76], [.2, .76]]] },
+  { name: 'Smaragd',   hp: 1.7, value: 14, chance: [0, 0, 15, 20, 22, 22], color: '#22c76a',
+    shape: [[[.36, .18], [.64, .18], [.8, .36], [.8, .64], [.64, .82], [.36, .82], [.2, .64], [.2, .36]]] },
+  { name: 'Amethyst',  hp: 2,   value: 20, chance: [0, 0, 0, 8, 12, 15], color: '#a060ff',
+    shape: [[[.5, .1], [.64, .3], [.6, .86], [.4, .86], [.36, .3]], [[.18, .4], [.3, .5], [.36, .86], [.22, .86]], [[.82, .4], [.7, .5], [.64, .86], [.78, .86]]] },
+  { name: 'Diamant',   hp: 3,   value: 60, chance: [0, 0, 0, 0, 3, 6], color: '#8af4ff',
+    shape: [[[.28, .2], [.72, .2], [.92, .42], [.5, .88], [.08, .42]]], shine: [[.28, .2], [.5, .42], [.08, .42]] },
 ];
 
 const TOOLS = [
@@ -163,7 +183,7 @@ const UPGRADES = [
   { id: 'splash',     group: 'Abbau', name: 'Flächenschaden',  info: 'Anteil des Schadens, der die 8 Nachbarblöcke trifft.',
     value: l => 0.1 * l,           show: pct,                    max: 10, cost: 2500, growth: 2.5,
     needs: ['toolPower', 2], at: [4, 0], icon: 'M9 9h6v6H9zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.5 4.5L7 7M17 17l2.5 2.5M19.5 4.5L17 7M7 17l-2.5 2.5' },
-  { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke. Mit dem Jetpack könnt ihr dabei fliegen. Auf Stufe 5 wird der Strahl pink und 5 Sekunden lang immer stärker.',
+  { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke. Mit dem Jetpack könnt ihr dabei fliegen. Jede Stufe hat ihre Farbe. Auf Stufe 5 wird der Strahl 5 Sekunden lang immer stärker.',
     value: l => l && 1 + 0.25 * Math.min(l, 4), show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 400000, growth: 2.2,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 

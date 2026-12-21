@@ -34,6 +34,9 @@ body {
   text-align: center;
   pointer-events: none;
 }
+#win:not([hidden]) { animation: appear 1.6s ease-out; }
+@keyframes appear { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { #win:not([hidden]) { animation: none; } }
 #win h1 { font-size: 44px; font-weight: 600; }
 #win p { color: var(--muted); font-size: 17px; }
 

@@ -13,8 +13,8 @@ const REMEMBER = 200;       // positions of this many people who left are kept
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const { origin, ore, total: totalBlocks } = MOUNTAIN;
-const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? C.oreHp : 1);
-const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? C.oreValue : 1);
+const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? ORES[ore[i] - 1].hp : 1);
+const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
 
 module.exports = function createGame(saved) {
   /* ---------- Mountain ---------- */
