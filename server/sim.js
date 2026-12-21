@@ -193,12 +193,14 @@ module.exports = function createGame(saved) {
   }
 
   function updatePlayer(p, dt) {
-    // While the laser drill runs, one stands still and the direction keys only aim
+    // While the laser drill runs, one stands still and the direction keys only aim. With a jetpack
+    // one can take off: in the air the keys steer and the beam keeps the direction it had.
     const laser = p.fire && S.laser > 0, side = (p.right ? 1 : 0) - (p.left ? 1 : 0);
-    const h = laser ? 0 : side, up = p.up && !laser;
-    if (side) p.face = side;
-    if (laser) p.aim = p.down ? [0, 1] : p.up ? [0, -1] : side ? [side, 0] : p.aim;
-    const target = p.target = laser ? null : findTarget(p, h), down = laser ? p.aim[1] > 0 : p.down;
+    const steering = !laser || (S.jetpack > 0 && (p.up || !p.ground));
+    const h = steering ? side : 0, up = p.up && steering;
+    if (side && !(laser && steering)) p.face = side;
+    if (!steering) p.aim = p.down ? [0, 1] : p.up ? [0, -1] : side ? [side, 0] : p.aim;
+    const target = p.target = laser ? null : findTarget(p, h), down = laser ? !steering && p.aim[1] > 0 : p.down;
 
     // Walking. When digging up or down, slide to the middle of the column.
     const col = Math.floor(p.x), toCenter = clamp((col + 0.5 - p.x) * 14, -4, 4);

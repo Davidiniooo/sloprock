@@ -163,7 +163,7 @@ const UPGRADES = [
   { id: 'splash',     group: 'Abbau', name: 'Flächenschaden',  info: 'Anteil des Schadens, der die 8 Nachbarblöcke trifft.',
     value: l => 0.1 * l,           show: pct,                    max: 10, cost: 2500, growth: 2.5,
     needs: ['toolPower', 2], at: [4, 0], icon: 'M9 9h6v6H9zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.5 4.5L7 7M17 17l2.5 2.5M19.5 4.5L17 7M7 17l-2.5 2.5' },
-  { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke. Auf Stufe 5 wird der Strahl pink und 5 Sekunden lang immer stärker.',
+  { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke. Mit dem Jetpack könnt ihr dabei fliegen. Auf Stufe 5 wird der Strahl pink und 5 Sekunden lang immer stärker.',
     value: l => l && 1 + 0.25 * Math.min(l, 4), show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 400000, growth: 2.2,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
