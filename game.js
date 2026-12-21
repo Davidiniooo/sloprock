@@ -1,10 +1,13 @@
 'use strict';
 
+/* Display and input. The rules run on the server (server/sim.js): this file sends the
+   pressed keys there and draws what comes back. */
 (() => {
   const C = CONFIG;
   const W = C.worldWidth, H = C.worldHeight;
-  const PW = 0.7, PH = 0.9, HW = PW / 2, HH = PH / 2, EPS = 1e-4;
-  const SAVE_KEY = 'sloprock-save-1', OLD_SAVE_KEY = 'abtrag-save-1';   // the game used to be called Abtrag
+  const PW = 0.7, PH = 0.9, HH = PH / 2;
+  const DELAY = 0.04;          // seconds the picture lags behind the server, so that late messages do not jerk
+  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id';
   const $ = id => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -12,360 +15,267 @@
   /* ---------- Mountain ---------- */
 
   const { hash, origin, ore, snow, total: totalBlocks } = MOUNTAIN;   // origin = untouched state
-  const block = new Uint8Array(W * H);    // 0 = empty, otherwise layer index + 1
-  const hp = new Float64Array(W * H);
-  const colTop = new Int16Array(W);       // topmost block of each column
-  const minedAt = new Uint16Array(W * H);   // play time in seconds when a block broke, 0 = not yet or unknown
+  const block = Uint8Array.from(origin);  // 0 = empty, otherwise layer index + 1
+  const hurt = new Uint8Array(W * H);     // damage, 0 to PROTOCOL.GONE
   let minedBlocks = 0;
-
-  function resetMountain() {
-    minedBlocks = 0;
-    for (let i = 0; i < W * H; i++) {
-      block[i] = origin[i];
-      hp[i] = block[i] ? maxHp(i) : 0;
-    }
-    for (let x = 0; x < W; x++) { colTop[x] = 0; settleTop(x); }
-  }
-  function settleTop(x) {
-    while (colTop[x] < H && !block[colTop[x] * W + x]) colTop[x]++;
-  }
-
-  const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? C.oreHp : 1);
-  const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? C.oreValue : 1);
 
   function solid(x, y) {
     if (y >= H || x < 0 || x >= W) return true;
     return y >= 0 && block[y * W + x] > 0;
   }
-  const minable = (x, y) => x >= 0 && x < W && y >= 0 && y < H && block[y * W + x] > 0;
 
-  /* ---------- Progress, money, upgrades ---------- */
+  /* ---------- Progress, money, upgrades: copies of what the server says ---------- */
 
   const level = {};
   const S = {};            // current value of every upgrade variable
-  let money = 0, earned = 0, playTime = 0, won = false;
+  let money = 0, playTime = 0, rate = 0, won = false, cheat = false;
 
   function refreshStats() {
     for (const u of UPGRADES) S[u.id] = u.value(level[u.id]);
   }
   const costOf = u => costAt(u, level[u.id]);
-
-  // Cheat mode: everything is affordable, the real money stays untouched.
-  let cheat = false;
   const canAfford = cost => cheat || money >= cost;
-
   const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
+  const buy = u => send({ t: 'buy', p: Math.max(0, players.indexOf(buyer)), id: u.id });
 
-  function buy(u) {
-    const cost = costOf(u);
-    if (level[u.id] >= u.max || !unlocked(u) || !canAfford(cost)) return false;
-    if (!cheat) money -= cost;
-    level[u.id]++;
-    refreshStats();
-    syncDrones();
-    updatePanel();
-    return true;
-  }
-
-  function maxAll() {
-    if (!cheat) return;
-    for (const u of UPGRADES) level[u.id] = u.max;
-    refreshStats();
-    syncDrones();
-    updatePanel();
-  }
-
-  function teamActive() {
-    const [a, b] = players;
-    return a.active && b.active && Math.hypot(a.x - b.x, a.y - b.y) <= C.teamRadius;
-  }
-
-  /* Income by source, in time slices. "recent" holds the last minutes, "all" the
-     whole game: once "all" is full, every two slices are merged into one. */
   const zeros = () => SOURCES.map(() => 0);
-  const makeSeries = merge => ({ merge, step: C.historyStep, time: 0, cur: zeros(), rows: [] });
-  const income = { recent: makeSeries(false), all: makeSeries(true) };
-
-  function book(source, amount) {
-    income.recent.cur[source] += amount;
-    income.all.cur[source] += amount;
-  }
-  function advanceIncome(dt) {
-    for (const s of Object.values(income)) {
-      s.time += dt;
-      if (s.time < s.step - 1e-6) continue;
-      s.rows.push(s.cur);
-      s.cur = zeros();
-      s.time = 0;
-      if (s.rows.length < C.historyMax + (s.merge ? 0 : 1)) continue;
-      if (!s.merge) { s.rows.shift(); continue; }
-      const half = [];
-      for (let i = 0; i < s.rows.length; i += 2) half.push(s.rows[i].map((v, k) => v + s.rows[i + 1][k]));
-      s.rows = half;
-      s.step *= 2;
-    }
-  }
-
-  // Damages a block. Returns the gain if it breaks.
-  function damage(x, y, amount, source) {
-    if (!minable(x, y)) return 0;
-    const i = y * W + x;
-    hp[i] -= amount;
-    if (hp[i] > 0) return 0;
-
-    const color = blockColor(i);
-    block[i] = 0;
-    minedAt[i] = clamp(Math.ceil(playTime), 1, 65535);
-    minedBlocks++;
-    if (colTop[x] === y) settleTop(x);
-    paintMap(i);
-    burst(x + 0.5, y + 0.5, color, 6);
-
-    const base = baseValue(i) * S.valueMult;
-    const team = teamActive() ? base * S.teamBonus : 0;
-    const luck = Math.random() < S.luck ? (base + team) * (C.luckMultiplier - 1) : 0;
-    const gain = base + team + luck;
-    book(source, base);
-    book(FROM_TEAM, team);
-    book(FROM_LUCK, luck);
-    money += gain;
-    earned += gain;
-    if (minedBlocks === totalBlocks) {
-      win();
-      setTimeout(startReplay, 2500);   // first a moment for the empty view
-    }
-    return gain;
-  }
-
-  const hitPower = () => S.hitDamage * S.toolPower;
+  const makeSeries = () => ({ step: C.historyStep, time: 0, cur: zeros(), rows: [] });
+  let income = { recent: makeSeries(), all: makeSeries() }, incomeTime = 0;   // incomeTime = play time it was sent
 
   /* ---------- Players ---------- */
 
-  const makePlayer = (color, keys, tag, x) => ({
-    color, map: keys, tag, x, y: H - HH - EPS, vx: 0, vy: 0, face: 1,
-    left: false, right: false, up: false, down: false,
-    active: false, ground: true, bonk: false, cool: 0, swing: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
+  // Everybody in the game by slot. "players" are the ones at this browser: one, or two in split screen.
+  const makePerson = slot => ({
+    slot, color: PLAYERS[Math.max(0, slot)].color, active: false, moved: false,
+    x: C.spawnX + 2, y: H - HH, vy: 0, face: 1, aim: [1, 0], target: false, jet: false, fuel: 1, dry: false, swing: 0,
   });
-  const players = [
-    makePlayer('#ff5a36', { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy' }, 'W A S D', C.spawnX + 2),
-    makePlayer('#ffc21a', { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down',
-      Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy' }, '↑ ← ↓ →', C.spawnX),
-  ];
-  players[0].active = true;
+  const people = PLAYERS.map((_, slot) => makePerson(slot));
+  const NOBODY = makePerson(-1);         // stands in for the second player while there is none
+  let players = [people[0], NOBODY];
+  let wantTwo = false;                   // split screen is switched on
+  const two = () => players[1] !== NOBODY;
+  const near = (p, q) => p !== q && p.active && q.active && Math.hypot(p.x - q.x, p.y - q.y) <= C.teamRadius;
+  const teamActive = () => players.some(p => people.some(q => near(p, q)));
 
+  function setPlaces(slots) {
+    players = [people[slots[0]], slots.length > 1 ? people[slots[1]] : NOBODY];
+    buyer = players[0];
+    if (isOpen('shop')) showWindow(null);
+    releaseKeys();
+    updatePanel();
+  }
+
+  /* ---------- Keys ---------- */
+
+  const KEYMAPS = [
+    { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy' },
+    { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy' },
+  ];
+  const KEYTAGS = ['W A S D', '↑ ← ↓ →'];
+  const held = [new Set(), new Set()];   // pressed directions per set of keys
+  const sentKeys = [0, 0];
+
+  // Alone, both sets of keys move the same player
+  const playerOf = set => players[two() ? set : 0];
+
+  function sendKeys() {
+    const bits = held.map(set => [...set].reduce((sum, k) => sum | PROTOCOL.KEYS[k], 0));
+    const wanted = two() ? bits : [bits[0] | bits[1], 0];
+    wanted.forEach((k, p) => {
+      if (sentKeys[p] === k || !send({ t: 'keys', p, k })) return;
+      sentKeys[p] = k;
+    });
+  }
+  function releaseKeys(who) {
+    held.forEach((set, i) => { if (!who || playerOf(i) === who) set.clear(); });
+    sendKeys();
+  }
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu')) return;
-    for (const p of players) {
-      const k = p.map[e.code];
-      if (!k) continue;
-      // In the shop the buyer's keys move through the skill tree. Alone, both sets of keys do.
-      if (isOpen('shop') && (p === buyer || !players[1].active)) {
-        if (k === 'buy' && e.target.tagName === 'BUTTON') continue;   // the button handles it itself
+    KEYMAPS.forEach((keys, i) => {
+      const k = keys[e.code], p = playerOf(i);
+      if (!k) return;
+      // In the shop the buyer's keys move through the skill tree
+      if (isOpen('shop') && p === buyer) {
+        if (k === 'buy' && e.target.tagName === 'BUTTON') return;   // the button handles it itself
         shopKey(k, e.repeat);
         e.preventDefault();
-        continue;
+        return;
       }
-      if (k === 'buy') continue;
-      p[k] = true;
-      p.active = true;
+      if (k === 'buy') return;
+      held[i].add(k);
       p.moved = true;
+      sendKeys();
       e.preventDefault();
-    }
+    });
   });
   addEventListener('keyup', e => {
-    for (const p of players) if (p.map[e.code]) p[p.map[e.code]] = false;
+    KEYMAPS.forEach((keys, i) => { if (keys[e.code]) held[i].delete(keys[e.code]); });
+    sendKeys();
   });
-  function releaseKeys() {
-    for (const p of players) p.left = p.right = p.up = p.down = false;
+  addEventListener('blur', () => releaseKeys());
+
+  /* ---------- Connection ---------- */
+
+  // Kept while the tab is open: after a lost connection one goes on at the same place
+  const stored = (store, key) => { try { return store().getItem(key); } catch { return null; } };
+  const keep = (store, key, value) => { try { store().setItem(key, value); } catch { /* works without */ } };
+  const tab = () => sessionStorage, browser = () => localStorage;
+  const myId = stored(tab, ID_KEY) || [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+  keep(tab, ID_KEY, myId);
+  wantTwo = stored(browser, TWO_KEY) === '1';
+
+  let socket = null, build = null, wasOver = null, address = null;
+
+  function send(message) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
   }
-  addEventListener('blur', releaseKeys);
-
-  // Down > up > sideways. Up + sideways walks and climbs without mining the wall.
-  function findTarget(p, h) {
-    const dir = p.down ? [0, 1] : p.up ? [0, -1] : h ? [h, 0] : null;
-    if (!dir) return null;
-    const cx = Math.floor(p.x), cy = Math.floor(p.y);
-    for (let n = 1; n <= S.reach; n++) {
-      const x = cx + dir[0] * n, y = cy + dir[1] * n;
-      if (minable(x, y)) return { x, y, dir };
-      if (solid(x, y)) return null;
-    }
-    return null;
+  function connect() {
+    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    let full = false;
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo });
+    ws.onmessage = e => {
+      if (typeof e.data !== 'string') { receive(e.data); return; }
+      const m = JSON.parse(e.data);
+      if (m.t === 'full') { full = true; showNotice(`Das Spiel ist voll (${m.max} Spieler). Sobald ein Platz frei wird, geht es los.`); }
+      else MESSAGES[m.t]?.(m);
+    };
+    ws.onclose = () => {
+      if (!full) showNotice('Keine Verbindung zum Server. Neuer Versuch läuft …');
+      setTimeout(connect, 1500);
+    };
   }
-
-  function updatePlayer(p, dt) {
-    const h = (p.right ? 1 : 0) - (p.left ? 1 : 0);
-    if (h) p.face = h;
-    const target = p.target = findTarget(p, h);
-
-    // Walking. When digging up or down, slide to the middle of the column.
-    const col = Math.floor(p.x), toCenter = clamp((col + 0.5 - p.x) * 14, -4, 4);
-    const flying = p.up && !p.ground && S.jetpack > 0 && !p.dry;
-    let want = h * (flying ? Math.max(S.moveSpeed, S.jetpack) : S.moveSpeed);
-    if (!h && p.down && Math.floor(p.y + HH + 0.1) < H) want = toCenter;
-    if (!h && p.up && p.bonk) want = toCenter;
-    p.vx += (want - p.vx) * Math.min(1, dt * 18);
-
-    // Jumping and climbing
-    const row = Math.floor(p.y), foot = Math.floor(p.y + HH - 0.05);
-    const ceiling = solid(col, row - 1);
-    const l = Math.floor(p.x - HW - 0.2), r = Math.floor(p.x + HW + 0.2);
-    const wall = solid(l, foot) || solid(r, foot);
-    p.vy = Math.min(C.maxFall, p.vy + C.gravity * dt);
-    if (p.up && p.ground && !ceiling) p.vy = -Math.sqrt(2 * C.gravity * S.jumpHeight);
-    else if (p.up && wall && !p.ground) p.vy = Math.min(p.vy, -S.moveSpeed * C.climbFactor);
-
-    // Jetpack: thrust until the flying speed is reached
-    p.jet = flying;
-    // The tank refills while standing or climbing. Once empty, it has to fill up completely first.
-    if (flying) p.fuel = Math.max(0, p.fuel - dt / S.jetTank);
-    else if (p.ground || wall) p.fuel = Math.min(1, p.fuel + dt / S.jetCharge);
-    if (p.fuel === 0) p.dry = true;
-    if (p.fuel === 1) p.dry = false;
-    if (flying && p.vy > -S.jetpack) p.vy = Math.max(-S.jetpack, p.vy - (C.gravity + 70) * dt);
-    if (flying && Math.random() < 0.5) {
-      bits.push({ x: p.x - p.face * 0.42, y: p.y + 0.4, vx: (Math.random() - 0.5) * 2, vy: 5, color: ORE, life: 0.3 });
-    }
-
-    if (p.vx) moveX(p, p.vx * dt);
-    moveY(p, p.vy * dt);
-    if (p.y < -C.skyLimit) { p.y = -C.skyLimit; p.vy = Math.max(0, p.vy); }
-
-    // Mining
-    p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // carry the rest over, otherwise the hit rate is off
-    p.swing = Math.max(0, p.swing - dt * Math.max(5, S.hitRate * 1.2));
-    if (target) {
-      p.aim = target.dir;
-      if (p.cool <= 0) strike(p, target);
-    } else if (h) p.aim = [h, 0];
+  function showNotice(text) {
+    $('notice').hidden = !text;
+    setText($('notice'), text || '');
   }
 
-  // Players do not block each other, but should never hide each other completely.
-  function keepVisible() {
-    const [a, b] = players, d = b.x - a.x, min = 0.28;
-    if (!b.active || Math.abs(d) >= min || Math.abs(b.y - a.y) > 0.5) return;
-    const dir = Math.abs(d) > 0.01 ? Math.sign(d) : -b.face, push = (min - Math.abs(d)) * 0.4;
-    const before = b.x;
-    moveX(b, dir * push);
-    if (Math.abs(b.x - before) < push * 0.5) moveX(a, -dir * push);
-  }
-
-  function strike(p, t) {
-    p.cool += 1 / S.hitRate;
-    p.swing = 1;
-    burst(t.x + 0.5 - t.dir[0] * 0.5, t.y + 0.5 - t.dir[1] * 0.5, blockColor(t.y * W + t.x), 2);
-    const power = hitPower(), source = players.indexOf(p);
-    let gain = damage(t.x, t.y, power, source);
-    if (S.splash > 0) {
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        if (dx || dy) gain += damage(t.x + dx, t.y + dy, power * S.splash, source);
+  const MESSAGES = {
+    hello(m) {
+      if (build && build !== m.build) { location.reload(); return; }   // the server was updated
+      build = m.build;
+      address = m.address;
+      queue.length = 0;
+      offset = null;
+      sentKeys.fill(0);
+      wasOver = null;
+      showNotice(null);
+      MESSAGES.state(m.state);
+      setPlaces(m.slots);
+    },
+    places(m) { sentKeys.fill(0, m.slots.length); setPlaces(m.slots); },
+    state(m) {
+      Object.assign(level, m.level);
+      ({ money, rate, playTime, won, cheat } = m);
+      refreshStats();
+      if (won !== wasOver) {
+        if (won) win();
+        else { $('win').hidden = true; if (isOpen('replay')) showWindow(null); }
+        // First a moment for the empty view. Not for somebody who joins after the end.
+        if (won && wasOver === false) setTimeout(requestReplay, 2500);
+        wasOver = won;
       }
-    }
-    if (gain > 0) floats.push({ x: t.x + 0.5, y: t.y + 0.2, text: '+' + short(gain), life: 1 });
-  }
+      updatePanel();
+    },
+    income(m) {
+      income = m.series;
+      incomeTime = m.playTime;
+      if (isOpen('incomeScreen')) drawIncome();
+    },
+    replay(m) { startReplay(m); },
+  };
 
-  function moveX(p, dx) {
-    p.x += dx;
-    const c = Math.floor(dx > 0 ? p.x + HW : p.x - HW);
-    const top = Math.floor(p.y - HH + EPS), bot = Math.floor(p.y + HH - EPS);
-    for (let r = top; r <= bot; r++) {
-      if (!solid(c, r)) continue;
-      // Small edge while crossing a gap: just walk over it
-      if (r === bot && p.vy >= 0 && p.y + HH - r < 0.35 && !solid(c, r - 1)) {
-        p.y = r - HH - EPS;
-        continue;
-      }
-      p.x = dx > 0 ? c - HW - EPS : c + 1 + HW + EPS;
-      p.vx = 0;
-      return;
-    }
-  }
+  /* ---------- Snapshots: played back a moment later, positions in between are interpolated ---------- */
 
-  function moveY(p, dy) {
-    p.y += dy;
-    p.ground = false;
-    p.bonk = false;
-    const r = Math.floor(dy > 0 ? p.y + HH : p.y - HH);
-    const a = Math.floor(p.x - HW), b = Math.floor(p.x + HW);
-    for (let c = a; c <= b; c++) {
-      if (!solid(c, r)) continue;
-      if (dy > 0) { p.y = r - HH - EPS; p.ground = true; }
-      else { p.y = r + 1 + HH + EPS; p.bonk = !solid(Math.floor(p.x), r); }
-      p.vy = 0;
-      return;
-    }
-  }
-
-  /* ---------- Drones ---------- */
-
+  const queue = [];        // snapshots, queue[0] is the last one already reached
+  let offset = null;       // server clock minus our clock, in seconds
   const drones = [];
 
-  function syncDrones() {
-    while (drones.length < S.droneCount) {
-      drones.push({ x: players[0].x, y: players[0].y - 2, tx: -1, ty: -1, cool: 0, fire: 0, phase: Math.random() * 6 });
-    }
-    drones.length = S.droneCount;
+  function receive(buffer) {
+    if (PROTOCOL.typeOf(buffer) === PROTOCOL.WORLD) { applyWorld(PROTOCOL.decodeWorld(buffer)); return; }
+    const s = PROTOCOL.decodeSnapshot(buffer);
+    s.time = s.tick / PROTOCOL.TICKS;
+    // The fastest messages tell the true difference between the clocks, so follow them quickly and slow ones hardly
+    const seen = s.time - performance.now() / 1000;
+    if (offset === null || Math.abs(seen - offset) > 0.5) offset = seen;
+    else offset += (seen - offset) * (seen > offset ? 0.2 : 0.01);
+    queue.push(s);
+    // Nothing is drawn while the tab is in the background: just keep the mountain up to date
+    while (queue.length > 60) reach(queue[1], true);
   }
 
-  // droneSense = share of the drones that look for the best block
-  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
-
-  /* The topmost block within r that pays most per shot, flight does not count. Equal pay:
-     the highest block goes first. Deeper rock pays more, so without the droneStep limit
-     every seeker would dig a narrow shaft straight down. */
-  function bestDroneTarget(d, taken, r) {
-    const power = hitPower() * S.dronePower;
-    let best = 0, tx = -1, top = H;
-    for (let x = Math.max(0, Math.ceil(d.x - r)); x < W && x <= d.x + r; x++) {
-      const y = colTop[x], dist = Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y);
-      if (y >= H || dist > r || taken.has(x)) continue;
-      if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
-      const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
-      if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
+  // Playback has arrived at snapshot s = queue[1]: drop the one before, apply what happened
+  function reach(s, quiet) {
+    queue.shift();
+    s.started = true;
+    apply(s, quiet);
+  }
+  function apply(s, quiet) {
+    for (const p of people) p.active = false;
+    for (const q of s.players) Object.assign(people[q.slot], { active: true, face: q.face, aim: q.aim, target: q.target, jet: q.jet, dry: q.dry, fuel: q.fuel, vy: q.vy });
+    while (drones.length < s.drones.length) drones.push({ x: 0, y: 0, tx: -1, ty: -1, fire: 0 });
+    drones.length = s.drones.length;
+    s.drones.forEach((d, i) => { if (d.shot) Object.assign(drones[i], { tx: d.shotX, ty: d.shotY, fire: 1 }); });
+    for (const t of s.strikes) {
+      const x = t.i % W, y = t.i / W | 0;
+      people[t.slot].swing = 1;
+      if (quiet) continue;
+      burst(x + 0.5 - t.dir[0] * 0.5, y + 0.5 - t.dir[1] * 0.5, blockColor(t.i), 2);
+      if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), life: 1 });
     }
-    return tx;
+    for (const [i, damage] of s.changes) {
+      hurt[i] = damage;
+      if (damage !== PROTOCOL.GONE || !block[i]) continue;
+      if (!quiet) burst(i % W + 0.5, (i / W | 0) + 0.5, blockColor(i), 6);
+      block[i] = 0;
+      minedBlocks++;
+      paintMap(i);
+    }
+  }
+  function applyWorld(state) {
+    queue.length = 0;
+    hurt.set(state);
+    minedBlocks = 0;
+    for (let i = 0; i < W * H; i++) {
+      block[i] = hurt[i] === PROTOCOL.GONE ? 0 : origin[i];
+      if (origin[i] && !block[i]) minedBlocks++;
+    }
+    bits.length = floats.length = 0;
+    paintWholeMap();
+    updatePanel();
   }
 
-  // Drones that are no seekers take the topmost block of a random nearby column, soft ones first.
-  function pickDroneTarget(d) {
-    const taken = new Set();   // columns other drones are working on
-    for (const o of drones) if (o !== d) taken.add(o.tx);
-    let best = Infinity;
-    d.tx = -1;
-    // With many drones everything in sight may be taken: then seekers look further away
-    if (isSeeker(d)) for (let r = C.droneSight; d.tx < 0 && r < 2 * W; r *= 2) d.tx = bestDroneTarget(d, taken, r);
-    if (d.tx >= 0) { d.ty = colTop[d.tx]; return; }
-    for (let n = 0; n < 14; n++) {
-      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
-      if (colTop[x] >= H || taken.has(x)) continue;
-      const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
-      if (score < best) { best = score; d.tx = x; }
-    }
-    if (d.tx < 0) {   // the nearest column, if possible one that is free
-      for (let x = 0; x < W; x++) {
-        const way = Math.abs(x - d.x) + (taken.has(x) ? W : 0);
-        if (colTop[x] < H && way < best) { best = way; d.tx = x; }
+  function playBack() {
+    if (!queue.length) return;
+    const now = performance.now() / 1000 + offset - DELAY;
+    if (!queue[0].started) { queue[0].started = true; apply(queue[0], false); }
+    while (queue.length > 1 && queue[1].time <= now) reach(queue[1], false);
+    const [from, to = from] = queue;
+    const part = to === from ? 0 : clamp((now - from.time) / (to.time - from.time), 0, 1);
+    const move = (el, a, b) => {
+      const jump = !b || Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 5;   // back to the start, not a movement
+      el.x = jump ? a.x : lerp(a.x, b.x, part);
+      el.y = jump ? a.y : lerp(a.y, b.y, part);
+    };
+    for (const p of from.players) move(people[p.slot], p, to.players.find(q => q.slot === p.slot));
+    from.drones.forEach((d, i) => move(drones[i], d, to.drones[i]));
+  }
+
+  function updateLooks(dt) {
+    for (const p of people) {
+      p.swing = Math.max(0, p.swing - dt * Math.max(5, S.hitRate * 1.2));
+      if (p.active && p.jet && Math.random() < dt * 30) {
+        bits.push({ x: p.x - p.face * 0.42, y: p.y + 0.4, vx: (Math.random() - 0.5) * 2, vy: 5, color: ORE, life: 0.3 });
       }
     }
-    d.ty = d.tx < 0 ? -1 : colTop[d.tx];
+    for (const d of drones) d.fire = Math.max(0, d.fire - dt * 6);
   }
 
-  function updateDrone(d, dt) {
-    d.phase += dt * 3;
-    d.cool = Math.max(-dt, d.cool - dt);
-    d.fire = Math.max(0, d.fire - dt * 6);
-    if (d.tx < 0 || !minable(d.tx, d.ty)) pickDroneTarget(d);
-    if (d.tx < 0) return;
-    const gx = d.tx + 0.5, gy = d.ty - 1.6 + Math.sin(d.phase) * 0.12;
-    const dx = gx - d.x, dy = gy - d.y, dist = Math.hypot(dx, dy);
-    const step = Math.min(dist, C.droneRange * S.droneSpeed * dt);
-    if (dist > 1e-6) { d.x += dx / dist * step; d.y += dy / dist * step; }
-    if (dist < 0.5 && d.cool <= 0) {
-      d.cool += 1 / S.droneSpeed;
-      d.fire = 1;
-      damage(d.tx, d.ty, hitPower() * S.dronePower, FROM_DRONES);
-    }
-  }
+  // droneSense = share of the drones that look for the best block. The same ones as in server/sim.js.
+  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
 
   /* ---------- Effects ---------- */
 
@@ -515,8 +425,8 @@
           ctx.fillRect(px, py, pw, ph);
           continue;
         }
-        const pal = paletteOf(i), hurt = 1 - hp[i] / maxHp(i);
-        const inset = hurt > 0 ? Math.round(s * (0.05 + 0.2 * hurt)) : 0;
+        const pal = paletteOf(i);
+        const inset = hurt[i] ? Math.round(s * (0.05 + 0.2 * hurt[i] / 255)) : 0;
         ctx.fillStyle = inset ? GHOST : pal.edge;
         ctx.fillRect(px, py, pw, ph);
         ctx.fillStyle = pal.fill[hash(x, y, 9) * 4 | 0];
@@ -543,8 +453,8 @@
 
     drawShop(ox, oy, s);
 
-    if (teamActive()) {
-      const [a, b] = players;
+    for (const a of people) for (const b of people) {
+      if (a.slot >= b.slot || !near(a, b)) continue;
       ctx.strokeStyle = 'rgba(255,255,255,.75)';
       ctx.lineWidth = Math.max(1, s * 0.05);
       ctx.setLineDash([s * 0.12, s * 0.22]);
@@ -561,7 +471,9 @@
       ctx.fillStyle = b.color;
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
-    for (const p of players) drawPlayer(p, ox, oy, s);
+    // Our own players last, so that nobody standing in the same place covers them
+    for (const p of people) if (p.active && !players.includes(p)) drawPlayer(p, ox, oy, s);
+    for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
 
     ctx.textAlign = 'center';
     ctx.font = `600 ${Math.round(s * 0.5)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
@@ -609,15 +521,16 @@
 
   function drawPlayer(p, ox, oy, s) {
     const x = ox + p.x * s, y = oy + p.y * s;
-    if (!p.moved) {
+    // Above the head: at first the keys, later the number of everybody who sits elsewhere
+    const mine = players.indexOf(p), tag = mine < 0 ? String(p.slot + 1) : p.moved ? '' : KEYTAGS[mine];
+    if (tag) {
       ctx.fillStyle = INK;
       ctx.textAlign = 'center';
       ctx.font = `600 ${Math.round(s * 0.42)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
-      ctx.fillText(p.tag, x, y - s * 0.85);
+      ctx.fillText(tag, x, y - s * (S.jetpack > 0 && p.fuel < 1 ? 1.05 : 0.85));
     }
     ctx.save();
     ctx.translate(x, y);
-    if (!p.active) ctx.globalAlpha = 0.45;
 
     // Jetpack on the back, with a cool-coloured flame
     if (S.jetpack > 0) {
@@ -739,7 +652,7 @@
     const shop = W / 52, z = W / 80;   // marker sizes, independent of the mountain size
     mapCtx.fillRect(C.shopX - shop / 2, H - MAP_TOP - shop * 0.75, shop, shop * 0.75);
     for (const d of drones) mapCtx.fillRect(d.x - z / 5, d.y - MAP_TOP - z / 5, z / 2.5, z / 2.5);
-    for (const p of players) {
+    for (const p of people) {
       if (!p.active) continue;
       mapCtx.fillStyle = p.color;
       mapCtx.fillRect(p.x - z / 2, p.y - MAP_TOP - z * 0.8, z, z);
@@ -822,9 +735,10 @@
     g.fillText('Shop', X(C.shopX), Y(H - 3.5) - 7 * dpr);
     const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
-    for (const p of players) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
+    const crowd = people.filter(p => p.active);
+    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color, crowd.length > 1 ? p.slot + 1 : '');
   }
-  function markPlayer(g, x, foot, s, color) {
+  function markPlayer(g, x, foot, s, color, label = '') {
     const w = Math.max(PW * s, 6 * dpr), h = w * 1.25;
     g.beginPath();
     g.roundRect(x - w / 2, foot - h, w, h, w * 0.22);
@@ -833,6 +747,11 @@
     g.stroke();
     g.fillStyle = color;
     g.fill();
+    if (!label) return;
+    g.fillStyle = INK;
+    g.textAlign = 'center';
+    g.font = `600 ${Math.round(13 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    g.fillText(label, x, foot - h - 5 * dpr);
   }
   function buildLayerLegend() {
     const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ['Erz', ORE], ['Abgetragen', GONE]];
@@ -846,17 +765,13 @@
 
   /* ---------- Time-lapse of the whole game ---------- */
 
-  // Player positions, one point every trail.step seconds: [x1, y1, x2, y2], null = not playing.
-  // Older saves start recording later, at the play time trail.from.
-  const trail = { from: 0, step: C.trailStep, points: [] };
+  // When each block broke (0 = not yet or unknown) and where everybody was: one point every
+  // trail.step seconds, x and y of every slot, null = not playing. The server sends both on request.
+  const minedAt = new Uint16Array(W * H);
+  let trail = { from: 0, step: 1, points: [] };
 
-  function recordTrail() {
-    if (playTime < trail.from + trail.points.length * trail.step) return;
-    trail.points.push(players.flatMap(p => p.active ? [Math.round(p.x), Math.round(p.y)] : [null, null]));
-    if (trail.points.length < C.trailMax) return;
-    trail.points = trail.points.filter((_, i) => i % 2 === 0);
-    trail.step *= 2;
-  }
+  const requestReplay = () => send({ t: 'replay' });
+
   // Where player k was at play time t, or null
   function trailAt(k, t) {
     const at = (t - trail.from) / trail.step, i = Math.floor(at);
@@ -873,7 +788,10 @@
   const replayLayerCtx = replayLayer.getContext('2d');
   const replay = { order: [], end: 0, done: 0, part: 0 };   // order = blocks as they broke, done = already shown
 
-  function startReplay() {
+  function startReplay(data) {
+    const times = atob(data.times);
+    for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { minedAt[i] = times.charCodeAt(k) | times.charCodeAt(k + 1) << 8; k += 2; }
+    trail = data.trail;
     replay.order = [];
     replayLayerCtx.clearRect(0, 0, W, H);
     for (let i = 0; i < W * H; i++) {
@@ -905,7 +823,7 @@
     g.drawImage(replayLayer, ox, oy, W * s, (H - MAP_TOP) * s);
     g.fillStyle = GROUND;
     g.fillRect(0, ground, w, 6 * s);
-    players.forEach((p, k) => {
+    people.forEach((p, k) => {
       const at = trailAt(k, t);
       if (at) markPlayer(g, ox + at[0] * s, oy + (at[1] + HH - MAP_TOP) * s, s, p.color);
     });
@@ -917,7 +835,7 @@
   }
   for (const id of ['replayButton', 'replayAgain']) {
     $(id).addEventListener('click', e => {
-      startReplay();
+      requestReplay();
       if (e.detail) $(id).blur();
     });
   }
@@ -934,9 +852,11 @@
     return [1, 2, 5, 10].find(f => f * p >= raw) * p;
   }
 
-  const cells = [];
+  const cells = [], rowsOf = [];
+  // Places nobody has played on stay out of the table and the explanation
+  const listed = (k, sum) => k >= FROM_DRONES || sum > 0 || people[k].active;
   function buildIncomeTable() {
-    for (const { name, color } of [...SOURCES, { name: 'Zusammen' }]) {
+    [...SOURCES, { name: 'Zusammen' }].forEach(({ name, color }) => {
       const tr = document.createElement('tr'), th = document.createElement('th');
       const sum = document.createElement('td'), share = document.createElement('td');
       th.scope = 'row';
@@ -949,7 +869,8 @@
       tr.append(th, sum, share);
       $('incomeRows').append(tr);
       cells.push([sum, share]);
-    }
+      rowsOf.push(tr);
+    });
   }
 
   function drawIncome() {
@@ -959,6 +880,7 @@
     [...sums, total].forEach((v, k) => {
       setText(cells[k][0], short(v));
       setText(cells[k][1], total ? pct(v / total) : '0 %');
+      rowsOf[k].hidden = !listed(k, v);
     });
 
     const g = chartCtx;
@@ -974,7 +896,7 @@
     const peak = Math.max(...rows.map(r => r.reduce((a, v) => a + v, 0))) / series.step || 1;
     const tick = niceStep(peak), top = Math.ceil(peak / tick) * tick;
     const slot = pw / Math.max(n, 24), bar = Math.min(24, slot - 2);
-    const end = playTime - series.time, startOf = i => end - (n - i) * series.step;
+    const end = incomeTime - series.time, startOf = i => end - (n - i) * series.step;
     const hover = hoverX === null ? -1 : Math.floor((hoverX - PLOT.left) / slot);
 
     g.font = '13px Bahnschrift, "DIN Alternate", system-ui, sans-serif';
@@ -1034,7 +956,7 @@
     const head = document.createElement('p');
     head.textContent = `${clock(start)} bis ${clock(start + step)}`;
     tip.append(head);
-    for (let k = SOURCES.length - 1; k >= 0; k--) line(row[k], SOURCES[k].name, SOURCES[k].color);
+    for (let k = SOURCES.length - 1; k >= 0; k--) if (k >= FROM_DRONES || row[k] > 0) line(row[k], SOURCES[k].name, SOURCES[k].color);
     line(row.reduce((a, v) => a + v, 0), 'Zusammen');
     tip.hidden = false;
     tip.style.left = (x + tip.offsetWidth + 18 > w ? x - tip.offsetWidth - 14 : x + 14) + 'px';
@@ -1092,7 +1014,8 @@
       el.addEventListener('focus', show);
       el.addEventListener('click', e => {
         shown = u;
-        if (!buy(u)) updatePanel();
+        buy(u);
+        updatePanel();
         if (e.detail) el.blur();
       });
       tree.append(el);
@@ -1143,12 +1066,12 @@
     setText($('upValue'), max ? now : now + ' → ' + u.show(u.value(l + 1), l + 1));
     const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
     setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
-    setText($('upKey'), buyer === players[0] ? 'Leertaste' : 'Enter');
+    setText($('upKey'), buyer === players[1] ? 'Enter' : 'Leertaste');
     $('upKey').hidden = max || !unlocked(u) || !canAfford(costOf(u));
     return any;
   }
   $('maxAll').addEventListener('click', e => {
-    maxAll();
+    send({ t: 'maxAll' });
     if (e.detail) $('maxAll').blur();
   });
 
@@ -1158,7 +1081,7 @@
   const canShop = p => p.active && (S.shopAnywhere > 0 || atShop(p));
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
-  // At most one window is open. Only the menu pauses the game.
+  // At most one window is open. The game goes on behind all of them.
   const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null };
   const isOpen = id => !$(id).hidden;
 
@@ -1169,7 +1092,8 @@
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
     }
     if (id === 'menu') releaseKeys();
-    if (id === 'shop') buyer.left = buyer.right = buyer.up = buyer.down = false;   // the keys belong to the skill tree now
+    if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
+    if (id === 'incomeScreen') send({ t: 'income' });
     disarmReset();
     if (id) updatePanel();
   }
@@ -1182,16 +1106,16 @@
     showWindow(who && !again ? 'shop' : null);
   }
   function placeShop() {
-    const two = players[1].active, i = players.indexOf(buyer);
-    $('shop').classList.toggle('half', two);
-    $('shop').classList.toggle('left', two && i === cam.left);
-    $('shopWho').hidden = $('shopColor').hidden = $('shopMoney').hidden = $('shopClose').hidden = !two;
-    $('shopHead').hidden = !two && !cheat;
+    const half = players[1].active, i = players.indexOf(buyer);
+    $('shop').classList.toggle('half', half);
+    $('shop').classList.toggle('left', half && i === cam.left);
+    $('shopWho').hidden = $('shopColor').hidden = $('shopMoney').hidden = $('shopClose').hidden = !half;
+    $('shopHead').hidden = !half && !cheat;
     $('maxAll').hidden = !cheat;
     $('maxAll').disabled = UPGRADES.every(u => level[u.id] >= u.max);
-    $('shopColor').className = 'p' + (i + 1);
+    $('shopColor').style.background = buyer.color;
     setText($('shopExit'), i ? '+' : 'E');
-    setText($('shopWho'), `Spieler ${i + 1} kauft ein`);
+    setText($('shopWho'), `Spieler ${buyer.slot + 1} kauft ein`);
     setText($('shopMoney'), $('money').textContent);
   }
 
@@ -1216,13 +1140,16 @@
     if (e.code === 'KeyM') toggleWindow('mapScreen');
     if (e.code === 'KeyG') toggleWindow('incomeScreen');
   });
-  $('cheatButton').addEventListener('click', () => { cheat = !cheat; updatePanel(); });
+  $('cheatButton').addEventListener('click', () => send({ t: 'cheat', on: !cheat }));
+  $('twoButton').addEventListener('click', () => {
+    wantTwo = !two();
+    keep(browser, TWO_KEY, wantTwo ? '1' : '0');
+    send({ t: 'two', on: wantTwo });
+  });
 
   const clockFormat = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 
   const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
-  let rate = 0;
-
   function updatePanel() {
     setText($('money'), cheat ? '∞' : short(Math.floor(money)));
     $('cheat').hidden = !cheat;
@@ -1232,122 +1159,82 @@
     setText($('dayClock'), clockFormat.format(new Date()) + ' Uhr');
     setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)}` : ''));
     setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
-    $('joinHint').hidden = players[1].active;
+    updateMenu();
     $('intro').hidden = minedBlocks >= 8;
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
     if (isOpen('shop') && !canShop(buyer)) showWindow(null);
-    const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0];
+    const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
     $('shopKey').hidden = !near;
     $('shopWay').hidden = near;
     setText($('shopWay'), p.x > C.shopX ? `← ${Math.round(shopDistance(p))}` : `${Math.round(shopDistance(p))} →`);
     $('shopButton').setAttribute('aria-disabled', String(!near));
     setText($('mapTitle'), $('progress').textContent);
     setText($('mapCount'), `${minedBlocks.toLocaleString('de-DE')} von ${totalBlocks.toLocaleString('de-DE')} Blöcken`);
-    if (isOpen('incomeScreen')) drawIncome();
     drawMap();
   }
 
+  function updateMenu() {
+    const second = two(), crowd = people.filter(p => p.active), full = crowd.length >= PLAYERS.length;
+    setText($('twoButton'), second ? 'Zweiten Spieler hier entfernen' : 'Zu zweit an diesem Gerät spielen');
+    $('twoButton').setAttribute('aria-pressed', String(second));
+    $('twoButton').disabled = full && !second;
+    setText($('nameOne'), `Spieler ${players[0].slot + 1}`);
+    setText($('nameTwo'), second ? `Spieler ${players[1].slot + 1}` : 'auch');
+    $('colorOne').style.background = players[0].color;
+    $('colorTwo').style.background = players[1].color;
+    $('colorTwo').hidden = !second;
+    // The address others need. "localhost" only works on the computer of the server itself.
+    const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    setText($('address'), here ? address || location.origin : location.origin);
+    const list = crowd.map(p => p.slot).join();
+    if ($('crowd').dataset.list === list) return;
+    $('crowd').dataset.list = list;
+    $('crowd').textContent = '';
+    for (const p of crowd) {
+      const li = document.createElement('li'), key = document.createElement('i');
+      key.className = 'person';
+      key.style.background = p.color;
+      li.append(key, `Spieler ${p.slot + 1}`);
+      $('crowd').append(li);
+    }
+  }
+
   function win() {
-    won = true;
     const m = Math.floor(playTime / 60);
-    $('replayButton').hidden = !minedAt.some(t => t);
+    $('replayButton').hidden = false;
     $('winText').textContent = $('replayText').textContent = `${totalBlocks.toLocaleString('de-DE')} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
     $('win').hidden = false;
   }
 
-  /* ---------- Saving ---------- */
-
-  let wiping = false;
-
-  function save() {
-    if (wiping) return;
-    const gone = new Uint8Array(Math.ceil(W * H / 8));
-    for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
-    const text = bytes => {
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return btoa(bin);
-    };
-    const times = new Uint8Array(totalBlocks * 2);   // two bytes per block of the original mountain
-    for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { times[k++] = minedAt[i] & 255; times[k++] = minedAt[i] >> 8; }
-    const round = (k, v) => k === 'rows' || k === 'cur' ? JSON.parse(JSON.stringify(v), (_, n) => typeof n === 'number' ? Math.round(n * 10) / 10 : n) : v;
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ seed: C.seed, size: totalBlocks, money, level, playTime, income, gone: text(gone), times: text(times), trail }, round));
-    } catch { /* storage blocked: the game runs anyway */ }
-  }
-
-  function load() {
-    try {
-      const d = JSON.parse(localStorage.getItem(SAVE_KEY) || localStorage.getItem(OLD_SAVE_KEY));
-      if (!d) return;
-      for (const u of UPGRADES) level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
-      money = +d.money || 0;
-      playTime = +d.playTime || 0;
-      // If the saved mountain does not fit any more, only money and upgrades survive.
-      const bin = d.seed === C.seed && d.size === totalBlocks ? atob(d.gone) : '';
-      for (let i = 0; bin && i < W * H; i++) {
-        if (origin[i] && bin.charCodeAt(i >> 3) & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
-      }
-      for (let x = 0; x < W; x++) settleTop(x);
-      const times = bin && d.times ? atob(d.times) : '';
-      for (let i = 0, k = 0; times.length === totalBlocks * 2 && i < W * H; i++) {
-        if (origin[i]) { minedAt[i] = block[i] ? 0 : times.charCodeAt(k) | times.charCodeAt(k + 1) << 8; k += 2; }
-      }
-      if (bin && d.trail && d.trail.step > 0 && Array.isArray(d.trail.points)) Object.assign(trail, d.trail);
-      else trail.from = playTime;
-      const fits = r => Array.isArray(r) && r.length === SOURCES.length && r.every(Number.isFinite);
-      for (const [key, s] of Object.entries(income)) {
-        const old = d.income && d.income[key];
-        // Older saves may know more or fewer sources
-        const pad = r => Array.isArray(r) ? SOURCES.map((_, k) => r[k] || 0) : r;
-        if (old && Array.isArray(old.rows)) { old.cur = pad(old.cur); old.rows = old.rows.map(pad); }
-        if (old && old.step > 0 && old.time >= 0 && fits(old.cur) && Array.isArray(old.rows) && old.rows.every(fits)) {
-          Object.assign(s, { step: old.step, time: old.time, cur: old.cur, rows: old.rows });
-        }
-      }
-    } catch { /* no save or a broken one: start fresh */ }
-  }
+  /* ---------- Restart ---------- */
 
   // Restarting takes two clicks, so nothing gets lost by accident
   let resetArmed = false;
   function disarmReset() {
     resetArmed = false;
-    $('reset').textContent = 'Neu starten';
+    $('reset').textContent = 'Für alle neu starten';
   }
   $('reset').addEventListener('click', () => {
     if (!resetArmed) {
       resetArmed = true;
-      $('reset').textContent = 'Wirklich alles löschen?';
+      $('reset').textContent = 'Wirklich für alle neu starten?';
       return;
     }
-    wiping = true;
-    try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(OLD_SAVE_KEY); } catch { /* does not matter */ }
-    location.reload();
+    send({ t: 'reset' });
+    showWindow(null);
   });
-  addEventListener('pagehide', save);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
-  setInterval(save, 10000);
 
   /* ---------- Main loop ---------- */
 
-  const STEP = 1 / 60;
-
-  function step() {
-    if (!won) { playTime += STEP; advanceIncome(STEP); recordTrail(); }
-    for (const p of players) if (p.active) updatePlayer(p, STEP);
-    keepVisible();
-    for (const d of drones) updateDrone(d, STEP);
-    updateEffects(STEP);
-  }
-
-  let last = performance.now(), acc = 0, uiTime = 0, earnedMark = 0;
+  let last = performance.now(), uiTime = 0, incomeWait = 0;
 
   function frame(now) {
     const dt = clamp((now - last) / 1000, 0, 0.1);
     last = now;
-    acc += dt;
-    while (acc >= STEP) { if (!isOpen('menu')) step(); acc -= STEP; }
+    playBack();
+    updateLooks(dt);
+    updateEffects(dt);
     updateCamera(dt);
     if (isOpen('shop')) placeShop();
     render();
@@ -1355,34 +1242,34 @@
     if (isOpen('replay')) updateReplay(dt);
     uiTime += dt;
     if (uiTime > 0.2) {
-      rate = lerp(rate, (earned - earnedMark) / uiTime, 0.06);
-      if (rate < 0.05) rate = 0;
-      earnedMark = earned;
       uiTime = 0;
       updatePanel();
+    }
+    incomeWait += dt;
+    if (incomeWait > 1) {
+      incomeWait = 0;
+      if (isOpen('incomeScreen')) send({ t: 'income' });
     }
     requestAnimationFrame(frame);
   }
 
   for (const u of UPGRADES) level[u.id] = 0;
-  resetMountain();
-  load();
   refreshStats();
-  syncDrones();
   paintWholeMap();
   buildTree();
   buildLayerLegend();
   buildIncomeTable();
   resize();
   updatePanel();
-  if (minedBlocks === totalBlocks) win();
+  connect();
   requestAnimationFrame(t => { last = t; frame(t); });
 
-  // For the console, e.g. GAME.give(1e6). GAME.replay() shows the time-lapse so far.
+  // For the console: a look at what this browser knows. Changing anything here changes nothing on the server.
   window.GAME = {
-    players, drones, level, stats: S, cam, mapView, income, step, save, totalBlocks, origin, block, ore, minedAt, trail, replay: startReplay,
-    give(n) { money += n; updatePanel(); },
+    people, drones, level, stats: S, cam, mapView, block, hurt, send, replay: requestReplay,
+    get players() { return players; },
     get money() { return money; },
     get mined() { return minedBlocks; },
+    get queue() { return queue.length; },
   };
 })();

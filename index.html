@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sloprock</title>
-  <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis zwei Spieler an einer Tastatur. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
+  <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis acht Spieler im selben Netzwerk. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -44,7 +44,7 @@
 
     <section id="shop" aria-label="Shop" hidden>
       <header id="shopHead" hidden>
-        <i id="shopColor"></i><span id="shopWho"></span>
+        <i id="shopColor" class="person"></i><span id="shopWho"></span>
         <button id="maxAll" type="button" hidden>Alles maximieren</button>
         <b id="shopMoney"></b>
         <button id="shopClose" class="close" type="button">Schließen <kbd id="shopExit"></kbd></button>
@@ -110,12 +110,13 @@
 
     <section id="menu" aria-label="Menü" hidden>
       <div>
-        <h1>Pause</h1>
+        <h1>Menü</h1>
         <button class="close" type="button">Weiterspielen <kbd>Esc</kbd></button>
+        <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
-        <button id="reset" type="button">Neu starten</button>
+        <button id="reset" type="button">Für alle neu starten</button>
         <table>
-          <thead><tr><td></td><th scope="col"><i class="p1"></i>Spieler 1</th><th scope="col"><i class="p2"></i>Spieler 2</th></tr></thead>
+          <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
@@ -125,13 +126,17 @@
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
           </tbody>
         </table>
-        <p id="joinHint">Spieler 2 steigt mit einer Pfeiltaste ein.</p>
+        <ul id="crowd" aria-label="Wer mitspielt"></ul>
+        <p id="invite">Mitspielen im selben Netzwerk: <b id="address"></b></p>
       </div>
     </section>
+
+    <p id="notice" role="status">Verbinde mit dem Server …</p>
   </main>
 
   <script src="config.js"></script>
   <script src="mountain.js"></script>
+  <script src="protocol.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

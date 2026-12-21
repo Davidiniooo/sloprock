@@ -7,8 +7,6 @@
   --line: #cbd7df;
   --ink: #16242f;
   --muted: #52677a;
-  --p1: #ff5a36;
-  --p2: #ffc21a;
   --pick: #a820ff;   /* selected upgrade, used nowhere else */
 }
 
@@ -191,9 +189,7 @@ kbd {
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
 /* Bottom right: time and menu */
-.p1, .p2 { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }
-.p1 { background: var(--p1); }
-.p2 { background: var(--p2); }
+.person { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }   /* colour: PLAYERS in config.js */
 #timer { top: auto; bottom: 12px; right: 12px; display: flex; align-items: center; gap: 14px; padding: 7px 8px 7px 12px; }
 #playClock { font-size: 18px; line-height: 1.1; }
 #dayClock { color: var(--muted); font-size: 13px; }
@@ -208,8 +204,26 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #menu .close:hover { background: #2a3d4d; }
 #menu table { margin-top: 12px; border-collapse: collapse; }
 #menu th, #menu td { padding: 4px 0; font-weight: 400; text-align: left; }
-#menu tbody th, #joinHint { color: var(--muted); }
+#menu tbody th, #invite, #crowd { color: var(--muted); }
 #menu th i { margin-right: 7px; vertical-align: -2px; }
+#crowd { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; padding: 0; list-style: none; }
+#crowd li { display: flex; align-items: center; gap: 7px; }
+#address { color: var(--ink); font-weight: 600; user-select: all; }
+
+/* No connection, or the game is full */
+#notice {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 14px 20px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 17px;
+}
+
 /* Full screen: map (M) and income (G) */
 .screen {
   position: absolute;

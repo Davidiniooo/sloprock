@@ -1,0 +1,96 @@
+'use strict';
+
+/* Binary messages from the server to the browsers. Used by both sides, so they always match.
+   Everything rare (joining, buying, money) is sent as JSON instead, see server/server.js. */
+const PROTOCOL = (() => {
+  const SNAPSHOT = 1, WORLD = 2;
+  const GONE = 255;                                   // damage of a block that is no longer there
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];    // directions a player can mine in
+  const KEYS = { left: 1, right: 2, up: 4, down: 8 };   // bits of the pressed keys
+  const TICKS = 60;                                   // steps of the game per second
+  const SCALE = 32;                                   // drone positions are sent in 1/32 blocks
+  const HEAD = 5, PLAYER = 16, DRONE = 9, STRIKE = 10, CHANGE = 5;
+
+  const dirIndex = dir => DIRS.findIndex(d => d[0] === dir[0] && d[1] === dir[1]);
+
+  /* One snapshot = where everybody is, plus what happened since the last one:
+     strikes [{ slot, i, dir, gain }], changes = Map of block index -> damage (0 to GONE) */
+  function encodeSnapshot({ tick, players, drones, strikes, changes }) {
+    const size = HEAD + 1 + players.length * PLAYER + 2 + drones.length * DRONE + 2 + strikes.length * STRIKE + 4 + changes.size * CHANGE;
+    const v = new DataView(new ArrayBuffer(size));
+    let o = 0;
+    v.setUint8(o, SNAPSHOT); v.setUint32(o + 1, tick, true); o += HEAD;
+    v.setUint8(o, players.length); o += 1;
+    for (const p of players) {
+      v.setUint8(o, p.slot);
+      v.setUint8(o + 1, (p.face > 0 ? 1 : 0) | (p.jet ? 2 : 0) | (p.dry ? 4 : 0) | (p.target ? 8 : 0) | dirIndex(p.aim) << 4);
+      v.setFloat32(o + 2, p.x, true);
+      v.setFloat32(o + 6, p.y, true);
+      v.setFloat32(o + 10, p.vy, true);
+      v.setUint16(o + 14, Math.round(p.fuel * 65535), true);
+      o += PLAYER;
+    }
+    v.setUint16(o, drones.length, true); o += 2;
+    for (const d of drones) {
+      v.setInt16(o, Math.round(d.x * SCALE), true);
+      v.setInt16(o + 2, Math.round(d.y * SCALE), true);
+      v.setInt16(o + 4, d.shotX, true);
+      v.setInt16(o + 6, d.shotY, true);
+      v.setUint8(o + 8, d.shot ? 1 : 0);
+      o += DRONE;
+    }
+    v.setUint16(o, strikes.length, true); o += 2;
+    for (const s of strikes) {
+      v.setUint8(o, s.slot);
+      v.setUint8(o + 1, dirIndex(s.dir));
+      v.setUint32(o + 2, s.i, true);
+      v.setFloat32(o + 6, s.gain, true);
+      o += STRIKE;
+    }
+    v.setUint32(o, changes.size, true); o += 4;
+    for (const [i, hurt] of changes) {
+      v.setUint32(o, i, true);
+      v.setUint8(o + 4, hurt);
+      o += CHANGE;
+    }
+    return v.buffer;
+  }
+
+  function decodeSnapshot(buffer) {
+    const v = new DataView(buffer), s = { tick: v.getUint32(1, true), players: [], drones: [], strikes: [], changes: [] };
+    let o = HEAD;
+    for (let n = v.getUint8(o++); n > 0; n--, o += PLAYER) {
+      const flags = v.getUint8(o + 1);
+      s.players.push({
+        slot: v.getUint8(o), face: flags & 1 ? 1 : -1, jet: !!(flags & 2), dry: !!(flags & 4), target: !!(flags & 8), aim: DIRS[flags >> 4],
+        x: v.getFloat32(o + 2, true), y: v.getFloat32(o + 6, true), vy: v.getFloat32(o + 10, true), fuel: v.getUint16(o + 14, true) / 65535,
+      });
+    }
+    let n = v.getUint16(o, true);
+    for (o += 2; n > 0; n--, o += DRONE) {
+      s.drones.push({
+        x: v.getInt16(o, true) / SCALE, y: v.getInt16(o + 2, true) / SCALE,
+        shotX: v.getInt16(o + 4, true), shotY: v.getInt16(o + 6, true), shot: v.getUint8(o + 8) === 1,
+      });
+    }
+    n = v.getUint16(o, true);
+    for (o += 2; n > 0; n--, o += STRIKE) {
+      s.strikes.push({ slot: v.getUint8(o), dir: DIRS[v.getUint8(o + 1)], i: v.getUint32(o + 2, true), gain: v.getFloat32(o + 6, true) });
+    }
+    n = v.getUint32(o, true);
+    for (o += 4; n > 0; n--, o += CHANGE) s.changes.push([v.getUint32(o, true), v.getUint8(o + 4)]);
+    return s;
+  }
+
+  // The whole mountain: one byte of damage per cell
+  function encodeWorld(hurt) {
+    const bytes = new Uint8Array(1 + hurt.length);
+    bytes[0] = WORLD;
+    bytes.set(hurt, 1);
+    return bytes.buffer;
+  }
+  const decodeWorld = buffer => new Uint8Array(buffer, 1);
+  const typeOf = buffer => new Uint8Array(buffer, 0, 1)[0];
+
+  return { SNAPSHOT, WORLD, GONE, KEYS, TICKS, encodeSnapshot, decodeSnapshot, encodeWorld, decodeWorld, typeOf };
+})();
