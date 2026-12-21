@@ -35,9 +35,10 @@ const MODEL = (() => {
 
   // Blocks per second of one player who never stops
   const playerRate = (S, l) => mean(l, hp => {
+    // The laser drill hits S.laser times as often and needs no walking
     const power = powerOf(S);
     const perHit = 1 / hits(hp, power) + (S.splash ? SPLASH_TARGETS / hits(hp, power * S.splash) : 0);
-    return Math.min(S.hitRate * perHit, S.moveSpeed * (S.splash ? 3 : 1));
+    return Math.max(Math.min(S.hitRate * perHit, S.moveSpeed * (S.splash ? 3 : 1)), S.laser * S.hitRate * perHit);
   });
   // Blocks per second of all drones together
   const droneRate = (S, l, flight = DRONE_FLIGHT) => S.droneCount
@@ -313,6 +314,7 @@ const MODEL = (() => {
       ['Schläge pro Block', `Härte ÷ Schaden, aufgerundet. Erz ist ${num(C.oreHp)}-mal so hart.`],
       ['Blöcke/s pro Spieler', 'Schlagtempo ÷ Schläge, aber höchstens das Lauftempo'],
       ['mit Flächenschaden', `dazu ${M.SPLASH_TARGETS} × Schlagtempo ÷ Schläge der Nachbarblöcke, aber höchstens 3 × Lauftempo. Im Schnitt sind ${M.SPLASH_TARGETS} der 8 Nachbarn noch da.`],
+      ['mit Laserbohrer', 'Blöcke/s × Laserbohrer, ohne die Grenze durch das Lauftempo'],
       ['Blöcke/s der Drohnen', `Anzahl × Drohnentempo ÷ (Schläge + ${num(M.DRONE_FLIGHT)}). Die Schläge zählen mit Schaden × Drohnenkraft, die ${num(M.DRONE_FLIGHT)} ist der Flug zum nächsten Block (mit Zielsuche ${num(M.SEEKER_FLIGHT)}).`],
       ['Geld pro Block', `Wert der Schicht (Erz × ${C.oreValue}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
       ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],

@@ -58,7 +58,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -72,7 +72,7 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover { background: #bccbd5; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover { background: #bccbd5; }
 #shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
 #shopButton[aria-disabled="true"] { cursor: default; }
@@ -192,8 +192,26 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .person { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }   /* colour: PLAYERS in config.js */
 #timer { top: auto; bottom: 12px; right: 12px; display: flex; align-items: center; gap: 14px; padding: 7px 8px 7px 12px; }
 #playClock { font-size: 18px; line-height: 1.1; }
-#dayClock { color: var(--muted); font-size: 13px; }
+#dayClock, #speed { color: var(--muted); font-size: 13px; }
 #menuButton { font-size: 15px; padding: 7px 9px 7px 12px; }
+
+/* Why it stutters, above the time */
+#lag { top: auto; bottom: 88px; right: 12px; display: grid; gap: 2px; max-width: min(420px, calc(100% - 24px)); background: var(--ink); color: #fff; }
+#lag b { font-weight: 600; }
+#lagText { color: #c9d6df; white-space: pre-line; }
+
+/* Bottom left: chat. Closed it only shows new messages. */
+#chat { position: absolute; left: 12px; bottom: 12px; display: grid; justify-items: start; gap: 8px; width: min(340px, calc(50% - 24px)); pointer-events: none; }
+#chatButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
+#chatLog { display: grid; gap: 4px; width: 100%; max-height: 240px; padding: 0; overflow: hidden; list-style: none; font-size: 15px; }
+#chatLog li { justify-self: start; max-width: 100%; padding: 5px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); overflow-wrap: anywhere; }
+#chatLog i { margin-right: 6px; vertical-align: -1px; }
+#chatLog b { font-weight: 600; }
+#chatLog .note { color: var(--muted); }
+#chat:not(.open) .old { display: none; }
+#chat.open #chatLog { overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
+#chatForm { width: 100%; pointer-events: auto; }
+#chatInput { width: 100%; padding: 9px 12px; border: 2px solid var(--ink); border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 15px; }
 
 /* Menu (Esc) */
 #menu { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; background: rgba(217, 227, 234, .8); }

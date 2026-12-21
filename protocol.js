@@ -6,7 +6,7 @@ const PROTOCOL = (() => {
   const SNAPSHOT = 1, WORLD = 2;
   const GONE = 255;                                   // damage of a block that is no longer there
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];    // directions a player can mine in
-  const KEYS = { left: 1, right: 2, up: 4, down: 8 };   // bits of the pressed keys
+  const KEYS = { left: 1, right: 2, up: 4, down: 8, fire: 16 };   // bits of the pressed keys
   const TICKS = 60;                                   // steps of the game per second
   const SCALE = 32;                                   // drone positions are sent in 1/32 blocks
   const HEAD = 5, PLAYER = 16, DRONE = 9, STRIKE = 10, CHANGE = 5;
@@ -14,7 +14,7 @@ const PROTOCOL = (() => {
   const dirIndex = dir => DIRS.findIndex(d => d[0] === dir[0] && d[1] === dir[1]);
 
   /* One snapshot = where everybody is, plus what happened since the last one:
-     strikes [{ slot, i, dir, gain }], changes = Map of block index -> damage (0 to GONE) */
+     strikes [{ slot, i, dir, gain, laser }], changes = Map of block index -> damage (0 to GONE) */
   function encodeSnapshot({ tick, players, drones, strikes, changes }) {
     const size = HEAD + 1 + players.length * PLAYER + 2 + drones.length * DRONE + 2 + strikes.length * STRIKE + 4 + changes.size * CHANGE;
     const v = new DataView(new ArrayBuffer(size));
@@ -23,7 +23,8 @@ const PROTOCOL = (() => {
     v.setUint8(o, players.length); o += 1;
     for (const p of players) {
       v.setUint8(o, p.slot);
-      v.setUint8(o + 1, (p.face > 0 ? 1 : 0) | (p.jet ? 2 : 0) | (p.dry ? 4 : 0) | (p.target ? 8 : 0) | dirIndex(p.aim) << 4);
+      v.setUint8(o + 1, (p.face > 0 ? 1 : 0) | (p.jet ? 2 : 0) | (p.dry ? 4 : 0) | (p.target ? 8 : 0) | dirIndex(p.aim) << 4
+        | (p.charge > 0 ? 64 : 0) | (p.charge >= 1 ? 128 : 0));
       v.setFloat32(o + 2, p.x, true);
       v.setFloat32(o + 6, p.y, true);
       v.setFloat32(o + 10, p.vy, true);
@@ -42,7 +43,7 @@ const PROTOCOL = (() => {
     v.setUint16(o, strikes.length, true); o += 2;
     for (const s of strikes) {
       v.setUint8(o, s.slot);
-      v.setUint8(o + 1, dirIndex(s.dir));
+      v.setUint8(o + 1, dirIndex(s.dir) | (s.laser ? 4 : 0));
       v.setUint32(o + 2, s.i, true);
       v.setFloat32(o + 6, s.gain, true);
       o += STRIKE;
@@ -62,7 +63,8 @@ const PROTOCOL = (() => {
     for (let n = v.getUint8(o++); n > 0; n--, o += PLAYER) {
       const flags = v.getUint8(o + 1);
       s.players.push({
-        slot: v.getUint8(o), face: flags & 1 ? 1 : -1, jet: !!(flags & 2), dry: !!(flags & 4), target: !!(flags & 8), aim: DIRS[flags >> 4],
+        slot: v.getUint8(o), face: flags & 1 ? 1 : -1, jet: !!(flags & 2), dry: !!(flags & 4), target: !!(flags & 8), aim: DIRS[flags >> 4 & 3],
+        firing: !!(flags & 64), burning: !!(flags & 128),   // laser drill: key held, and hot enough to burn
         x: v.getFloat32(o + 2, true), y: v.getFloat32(o + 6, true), vy: v.getFloat32(o + 10, true), fuel: v.getUint16(o + 14, true) / 65535,
       });
     }
@@ -75,7 +77,7 @@ const PROTOCOL = (() => {
     }
     n = v.getUint16(o, true);
     for (o += 2; n > 0; n--, o += STRIKE) {
-      s.strikes.push({ slot: v.getUint8(o), dir: DIRS[v.getUint8(o + 1)], i: v.getUint32(o + 2, true), gain: v.getFloat32(o + 6, true) });
+      s.strikes.push({ slot: v.getUint8(o), dir: DIRS[v.getUint8(o + 1) & 3], laser: v.getUint8(o + 1) > 3, i: v.getUint32(o + 2, true), gain: v.getFloat32(o + 6, true) });
     }
     n = v.getUint32(o, true);
     for (o += 4; n > 0; n--, o += CHANGE) s.changes.push([v.getUint32(o, true), v.getUint8(o + 4)]);
@@ -92,5 +94,21 @@ const PROTOCOL = (() => {
   const decodeWorld = buffer => new Uint8Array(buffer, 1);
   const typeOf = buffer => new Uint8Array(buffer, 0, 1)[0];
 
-  return { SNAPSHOT, WORLD, GONE, KEYS, TICKS, encodeSnapshot, decodeSnapshot, encodeWorld, decodeWorld, typeOf };
+  /* What makes the game stutter? Used by the browser for its display and by the server for its
+     log, so both say the same. window = the last second in one browser:
+     fps, frame = longest picture, gap = longest time without a snapshot, ping (ms),
+     paused = browser or tab stood still. server = longest hang of the server (ms). */
+  const LAG = { fps: 40, frame: 150, gap: 150, ping: 150, server: 80, pause: 1000 };
+
+  function judgeLag({ fps, frame, gap, ping, paused }, server) {
+    const causes = [];
+    if (server >= LAG.server) causes.push('server');
+    if (paused) causes.push('pause');
+    else if (fps < LAG.fps || frame >= LAG.frame) causes.push('client');
+    // Anything above also delays messages. Only what it does not explain is down to the network.
+    if (!causes.length && (gap >= LAG.gap || ping >= LAG.ping)) causes.push('network');
+    return causes;
+  }
+
+  return { LAG, judgeLag, SNAPSHOT, WORLD, GONE, KEYS, TICKS, encodeSnapshot, decodeSnapshot, encodeWorld, decodeWorld, typeOf };
 })();

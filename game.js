@@ -48,6 +48,7 @@
   const makePerson = slot => ({
     slot, color: PLAYERS[Math.max(0, slot)].color, active: false, moved: false,
     x: C.spawnX + 2, y: H - HH, vy: 0, face: 1, aim: [1, 0], target: false, jet: false, fuel: 1, dry: false, swing: 0,
+    firing: false, burning: false,   // laser drill: key held, hot enough to burn
   });
   const people = PLAYERS.map((_, slot) => makePerson(slot));
   const NOBODY = makePerson(-1);         // stands in for the second player while there is none
@@ -71,6 +72,7 @@
     { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy' },
     { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy' },
   ];
+  // Outside the shop the key for buying fires the laser drill
   const KEYTAGS = ['W A S D', '↑ ← ↓ →'];
   const held = [new Set(), new Set()];   // pressed directions per set of keys
   const sentKeys = [0, 0];
@@ -91,7 +93,7 @@
     sendKeys();
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu') || typing()) return;
     KEYMAPS.forEach((keys, i) => {
       const k = keys[e.code], p = playerOf(i);
       if (!k) return;
@@ -102,15 +104,16 @@
         e.preventDefault();
         return;
       }
-      if (k === 'buy') return;
-      held[i].add(k);
+      // Fires only on a new press, not while the key is still down from buying or from the chat
+      if (k === 'buy' && (S.laser === 0 || e.target.tagName === 'BUTTON' || (e.repeat && !held[i].has('fire')))) return;
+      held[i].add(k === 'buy' ? 'fire' : k);
       p.moved = true;
       sendKeys();
       e.preventDefault();
     });
   });
   addEventListener('keyup', e => {
-    KEYMAPS.forEach((keys, i) => { if (keys[e.code]) held[i].delete(keys[e.code]); });
+    KEYMAPS.forEach((keys, i) => { if (keys[e.code]) held[i].delete(keys[e.code] === 'buy' ? 'fire' : keys[e.code]); });
     sendKeys();
   });
   addEventListener('blur', () => releaseKeys());
@@ -165,6 +168,8 @@
       showNotice(null);
       MESSAGES.state(m.state);
       setPlaces(m.slots);
+      showHistory(m.chat);
+      restartLag();
     },
     places(m) { sentKeys.fill(0, m.slots.length); setPlaces(m.slots); },
     state(m) {
@@ -186,6 +191,8 @@
       if (isOpen('incomeScreen')) drawIncome();
     },
     replay(m) { startReplay(m); },
+    chat(m) { showMessage(m); },
+    stats(m) { answerLag(m); },
   };
 
   /* ---------- Snapshots: played back a moment later, positions in between are interpolated ---------- */
@@ -198,6 +205,8 @@
     if (PROTOCOL.typeOf(buffer) === PROTOCOL.WORLD) { applyWorld(PROTOCOL.decodeWorld(buffer)); return; }
     const s = PROTOCOL.decodeSnapshot(buffer);
     s.time = s.tick / PROTOCOL.TICKS;
+    lag.gap = Math.max(lag.gap, performance.now() - lag.heard);
+    lag.heard = performance.now();
     // The fastest messages tell the true difference between the clocks, so follow them quickly and slow ones hardly
     const seen = s.time - performance.now() / 1000;
     if (offset === null || Math.abs(seen - offset) > 0.5) offset = seen;
@@ -215,15 +224,15 @@
   }
   function apply(s, quiet) {
     for (const p of people) p.active = false;
-    for (const q of s.players) Object.assign(people[q.slot], { active: true, face: q.face, aim: q.aim, target: q.target, jet: q.jet, dry: q.dry, fuel: q.fuel, vy: q.vy });
+    for (const q of s.players) Object.assign(people[q.slot], { active: true, face: q.face, aim: q.aim, target: q.target, jet: q.jet, dry: q.dry, fuel: q.fuel, vy: q.vy, firing: q.firing, burning: q.burning });
     while (drones.length < s.drones.length) drones.push({ x: 0, y: 0, tx: -1, ty: -1, fire: 0 });
     drones.length = s.drones.length;
     s.drones.forEach((d, i) => { if (d.shot) Object.assign(drones[i], { tx: d.shotX, ty: d.shotY, fire: 1 }); });
     for (const t of s.strikes) {
       const x = t.i % W, y = t.i / W | 0;
-      people[t.slot].swing = 1;
+      if (!t.laser) people[t.slot].swing = 1;
       if (quiet) continue;
-      burst(x + 0.5 - t.dir[0] * 0.5, y + 0.5 - t.dir[1] * 0.5, blockColor(t.i), 2);
+      if (!t.laser) burst(x + 0.5 - t.dir[0] * 0.5, y + 0.5 - t.dir[1] * 0.5, blockColor(t.i), 2);
       if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), life: 1 });
     }
     for (const [i, damage] of s.changes) {
@@ -267,11 +276,27 @@
   function updateLooks(dt) {
     for (const p of people) {
       p.swing = Math.max(0, p.swing - dt * Math.max(5, S.hitRate * 1.2));
+      if (p.active && p.burning && Math.random() < dt * 25) {
+        const end = beamEnd(p);
+        if (end.i >= 0) burst(end.x, end.y, Math.random() < 0.5 ? BEAM : blockColor(end.i), 1);
+      }
       if (p.active && p.jet && Math.random() < dt * 30) {
         bits.push({ x: p.x - p.face * 0.42, y: p.y + 0.4, vx: (Math.random() - 0.5) * 2, vy: 5, color: ORE, life: 0.3 });
       }
     }
     for (const d of drones) d.fire = Math.max(0, d.fire - dt * 6);
+  }
+
+  // Where the beam of p ends: x, y and the block i it burns, -1 = none, it goes on to the edge of the world
+  function beamEnd(p) {
+    const [dx, dy] = p.aim;
+    let x = Math.floor(p.x) + dx, y = Math.floor(p.y) + dy;
+    while (x >= 0 && x < W && y >= -C.skyLimit * 3 && y < H) {
+      if (y >= 0 && block[y * W + x]) return { x: dx ? x + (dx < 0 ? 1 : 0) : p.x, y: dy ? y + (dy < 0 ? 1 : 0) : p.y, i: y * W + x };
+      x += dx;
+      y += dy;
+    }
+    return { x: dx ? clamp(x, 0, W) : p.x, y: dy ? Math.min(y, H) : p.y, i: -1 };
   }
 
   // droneSense = share of the drones that look for the best block. The same ones as in server/sim.js.
@@ -304,7 +329,7 @@
   /* ---------- Colours ---------- */
 
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
-  const ORE = '#6fe0e4', SEEKER = '#ff3030', INK = '#16242f';
+  const ORE = '#6fe0e4', SEEKER = '#ff3030', BEAM = '#2bff5a', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
   const SHADES = [0.94, 0.98, 1.02, 1.07];
   const PALETTE = LAYERS.map(l => ({
@@ -471,6 +496,7 @@
       ctx.fillStyle = b.color;
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
+    for (const p of people) if (p.active && p.firing) drawBeam(p, ox, oy, s);
     // Our own players last, so that nobody standing in the same place covers them
     for (const p of people) if (p.active && !players.includes(p)) drawPlayer(p, ox, oy, s);
     for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
@@ -572,6 +598,19 @@
       ctx.fillRect(-s * 0.45, -s * 0.9, s * 0.9 * p.fuel, s * 0.1);
     }
 
+    if (p.firing) {   // the laser drill instead of the tool: a dish that points where it burns
+      ctx.rotate(Math.atan2(p.aim[1], p.aim[0]));
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.roundRect(s * 0.18, -s * 0.12, s * 0.2, s * 0.24, s * 0.05);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(s * 0.32, -s * 0.46, s * 0.12, s * 0.92, s * 0.06);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
     // The tool swings around the hand
     const tool = TOOLS[level.toolPower], flip = p.aim[0] < 0 ? -1 : p.aim[0] > 0 ? 1 : p.face;
     const base = p.aim[1] > 0 ? 1.5 : p.aim[1] < 0 ? -0.9 : 0.35;
@@ -601,6 +640,55 @@
       ctx.strokeStyle = tool.color;
       ctx.lineWidth = s * 0.11;
       head();
+    }
+    ctx.restore();
+  }
+
+  /* Laser drill, after the Death Star: thin beams meet in a point in front of the player, there
+     the thick one starts. While it is still charging, only the thin ones grow. */
+  function drawBeam(p, ox, oy, s) {
+    const [dx, dy] = p.aim, end = beamEnd(p), x = p.x + dx * 0.4, y = p.y + 0.05 + dy * 0.4;
+    const far = Math.abs((end.x - x) * dx + (end.y - y) * dy), focus = Math.min(0.8, far * 0.6);
+    const fx = x + dx * focus, fy = y + dy * focus;
+    const line = (x1, y1, x2, y2, width, color, alpha) => {
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width * s;
+      ctx.beginPath();
+      ctx.moveTo(ox + x1 * s, oy + y1 * s);
+      ctx.lineTo(ox + x2 * s, oy + y2 * s);
+      ctx.stroke();
+    };
+    const dot = (cx, cy, r, color, alpha) => {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(ox + cx * s, oy + cy * s, r * s, 0, 7);
+      ctx.fill();
+    };
+    const flicker = 0.9 + Math.random() * 0.2;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const off of [-0.42, -0.16, 0.16, 0.42]) {
+      line(x - dy * off, y + dx * off, fx, fy, 0.1, BEAM, 0.45);
+      line(x - dy * off, y + dx * off, fx, fy, 0.035, '#ffffff', 0.9);
+    }
+    dot(fx, fy, 0.2 * flicker, BEAM, 0.6);
+    dot(fx, fy, 0.09 * flicker, '#ffffff', 1);
+    if (p.burning) {
+      if (end.i >= 0) {   // the block glows more, the further it is burned through
+        ctx.globalAlpha = 0.25 + 0.55 * hurt[end.i] / 255;
+        ctx.fillStyle = BEAM;
+        ctx.fillRect(ox + (end.i % W) * s, oy + (end.i / W | 0) * s, s, s);
+      }
+      const ey = dx ? fy : end.y, ex = dy ? fx : end.x;
+      line(fx, fy, ex, ey, 0.42 * flicker, BEAM, 0.28);
+      line(fx, fy, ex, ey, 0.22 * flicker, BEAM, 0.9);
+      line(fx, fy, ex, ey, 0.09, '#ffffff', 1);
+      if (end.i >= 0) {
+        dot(ex, ey, 0.34 * flicker, BEAM, 0.5);
+        dot(ex, ey, 0.16 * flicker, '#ffffff', 0.95);
+      }
     }
     ctx.restore();
   }
@@ -1131,7 +1219,7 @@
   $('view').addEventListener('pointerdown', () => showWindow(null));
 
   addEventListener('keydown', e => {
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing()) return;
     // Esc closes whatever is open, otherwise it opens the menu
     if (e.code === 'Escape') showWindow(Object.keys(WINDOWS).some(isOpen) ? null : 'menu');
     if (isOpen('menu')) return;
@@ -1139,6 +1227,10 @@
     if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
     if (e.code === 'KeyM') toggleWindow('mapScreen');
     if (e.code === 'KeyG') toggleWindow('incomeScreen');
+    if (e.code === 'KeyT') {
+      e.preventDefault();   // otherwise the t ends up in the message
+      openChat();
+    }
   });
   $('cheatButton').addEventListener('click', () => send({ t: 'cheat', on: !cheat }));
   $('twoButton').addEventListener('click', () => {
@@ -1146,6 +1238,129 @@
     keep(browser, TWO_KEY, wantTwo ? '1' : '0');
     send({ t: 'two', on: wantTwo });
   });
+
+  /* ---------- Chat ---------- */
+
+  const chatInput = $('chatInput');
+  const typing = () => document.activeElement === chatInput;
+
+  function openChat() {
+    if (['mapScreen', 'incomeScreen', 'replay', 'menu'].some(isOpen)) showWindow(null);   // they would cover it
+    releaseKeys();
+    $('chatForm').hidden = false;
+    $('chatButton').hidden = true;
+    $('chat').classList.add('open');
+    chatInput.focus();
+    $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  }
+  function closeChat() {
+    $('chatForm').hidden = true;
+    $('chatButton').hidden = false;
+    $('chat').classList.remove('open');
+    chatInput.blur();
+  }
+  function addMessage({ slot, text }, old) {
+    const li = document.createElement('li');
+    if (slot === null) li.className = 'note';
+    else {
+      const key = document.createElement('i'), who = document.createElement('b');
+      key.className = 'person';
+      key.style.background = PLAYERS[slot].color;
+      who.textContent = `Spieler ${slot + 1}`;
+      li.append(key, who, ' ');
+    }
+    li.append(text);
+    // Old messages only show up while the chat is open
+    if (old) li.classList.add('old');
+    else setTimeout(() => li.classList.add('old'), C.chatSeconds * 1000);
+    $('chatLog').append(li);
+    while ($('chatLog').children.length > 100) $('chatLog').firstChild.remove();
+    $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  }
+  const showMessage = m => addMessage(m, false);
+  function showHistory(messages) {
+    $('chatLog').textContent = '';
+    for (const m of messages) addMessage(m, true);
+  }
+  $('chatButton').addEventListener('click', openChat);
+  chatInput.maxLength = C.chatLength;
+  chatInput.addEventListener('blur', closeChat);
+  chatInput.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.code === 'Escape') { e.stopPropagation(); closeChat(); }
+  });
+  $('chatForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (text && !send({ t: 'chat', text })) { showMessage({ slot: null, text: 'Keine Verbindung, die Nachricht wurde nicht gesendet.' }); return; }
+    chatInput.value = '';
+    closeChat();
+  });
+
+  /* ---------- Why does it stutter? Checked once a second, judged like in the log of the server ---------- */
+
+  const LAG_SHOWN = 4000;      // ms a cause stays visible
+  const lag = {
+    frames: 0, frame: 0, gap: 0, paused: false,         // since the last check
+    stuck: false,                                       // the page stood still in the second before
+    drawn: performance.now(), heard: performance.now(), checked: performance.now(), from: Infinity,
+    open: null, ping: 0, fps: 0,                        // open = values waiting for the answer of the server
+  };
+  const causes = new Map();    // cause -> { text, until }
+
+  // The first seconds after joining are loading, not lag
+  function restartLag() {
+    const now = performance.now();
+    Object.assign(lag, { frames: 0, frame: 0, gap: 0, paused: document.hidden, drawn: now, heard: now, checked: now, from: now + 2500, open: null });
+  }
+  function checkLag() {
+    const now = performance.now(), span = now - lag.checked;
+    const frame = Math.max(lag.frame, now - lag.drawn), gap = Math.max(lag.gap, now - lag.heard);
+    const paused = lag.paused || document.hidden || frame >= PROTOCOL.LAG.pause;
+    const seen = { fps: lag.frames / span * 1000, frame, gap: lag.stuck ? 0 : gap, ping: lag.ping, paused };
+    // Messages that piled up while the page was stuck still arrive in the second after it: not the fault of the network
+    lag.stuck = paused || frame >= PROTOCOL.LAG.frame;
+    Object.assign(lag, { frames: 0, frame: 0, gap: 0, paused: document.hidden, checked: now });
+    if (!document.hidden) lag.fps = seen.fps;
+    if (now < lag.from || !socket || socket.readyState !== WebSocket.OPEN) return;
+    if (lag.open) {   // no answer yet. Whose fault it is only the answer will tell.
+      if (!seen.paused && now - lag.open.at > PROTOCOL.LAG.pause) showCause('wait', `Keine Antwort vom Server seit ${num((now - lag.open.at) / 1000)} s`);
+      for (const k of ['frame', 'gap']) lag.open[k] = Math.max(lag.open[k], seen[k]);
+      lag.open.paused = lag.open.paused || seen.paused;
+      return;
+    }
+    lag.open = { ...seen, at: now };
+    send({ t: 'stats', ...lag.open });
+  }
+  function answerLag({ at, server }) {
+    if (!lag.open || lag.open.at !== at) return;
+    const seen = lag.open;
+    lag.open = null;
+    lag.ping = performance.now() - at;
+    causes.delete('wait');
+    for (const cause of PROTOCOL.judgeLag({ ...seen, ping: lag.ping }, server)) {
+      showCause(cause, {
+        server: `Server: stand ${num(server, 0)} ms still`,
+        pause: `Pause: Browser oder Tab stand ${num(seen.frame / 1000)} s still`,
+        client: `Dieses Gerät ist zu langsam: ${num(seen.fps, 0)} Bilder/s, hängt bis ${num(seen.frame, 0)} ms`,
+        network: `Netzwerk: Ping ${num(lag.ping, 0)} ms, längste Lücke ${num(seen.gap, 0)} ms`,
+      }[cause]);
+    }
+    updateLag();
+  }
+  function showCause(cause, text) {
+    causes.set(cause, { text, until: performance.now() + LAG_SHOWN });
+    updateLag();
+  }
+  function updateLag() {
+    const now = performance.now();
+    for (const [cause, { until }] of causes) if (now > until) causes.delete(cause);
+    $('lag').hidden = !causes.size;
+    setText($('lagText'), [...causes.values()].map(c => c.text).join('\n'));
+    setText($('speed'), `${num(lag.fps, 0)} Bilder/s, Ping ${num(lag.ping, 0)} ms`);
+  }
+  setInterval(checkLag, 1000);
+  document.addEventListener('visibilitychange', () => { lag.paused = true; });
 
   const clockFormat = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 
@@ -1160,6 +1375,7 @@
     setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)}` : ''));
     setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
     updateMenu();
+    updateLag();
     $('intro').hidden = minedBlocks >= 8;
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
@@ -1230,8 +1446,11 @@
   let last = performance.now(), uiTime = 0, incomeWait = 0;
 
   function frame(now) {
-    const dt = clamp((now - last) / 1000, 0, 0.1);
+    const dt = clamp((now - last) / 1000, 0, 0.1), real = performance.now();
     last = now;
+    lag.frames++;
+    lag.frame = Math.max(lag.frame, real - lag.drawn);
+    lag.drawn = real;
     playBack();
     updateLooks(dt);
     updateEffects(dt);

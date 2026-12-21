@@ -28,6 +28,15 @@ const CONFIG = {
   maxFall: 28,            // blocks/s
   climbFactor: 0.6,       // climbing speed = walking speed * climbFactor
 
+  // Laser drill
+  laserCharge: 0.5,       // seconds of holding the key until it burns
+  laserSum: 0.4,          // seconds of income that are shown as one number
+
+  // Chat
+  chatLength: 200,        // characters per message
+  chatKept: 30,           // messages somebody who joins still gets to see
+  chatSeconds: 12,        // how long a new message stays visible
+
   // Drones
   droneRange: 7,          // blocks a drone flies in the time of one shot
   droneSight: 25,         // blocks around a drone in which it looks for targets
@@ -77,12 +86,12 @@ const TOOLS = [
 ];
 
 /* One entry per place in the game, so this is also the highest number of players.
-   Warm colours only. Eight of them cannot all be told apart by everyone, that is why players
+   Warm colours, apart from the blue of player 3. Eight of them cannot all be told apart by everyone, that is why players
    also carry their number. chart = darker variant for the income chart. */
 const PLAYERS = [
   { color: '#ff5a36', chart: '#ea4a2a' },
   { color: '#ffc21a', chart: '#dda000' },
-  { color: '#d6447f', chart: '#d6447f' },
+  { color: '#2f7bff', chart: '#3b82f6' },
   { color: '#8a9a1f', chart: '#8a9a1f' },
   { color: '#a8431f', chart: '#a8431f' },
   { color: '#e58a6a', chart: '#e58a6a' },
@@ -140,6 +149,9 @@ const UPGRADES = [
   { id: 'splash',     group: 'Abbau', name: 'Flächenschaden',  info: 'Anteil des Schadens, der die 8 Nachbarblöcke trifft.',
     value: l => 0.1 * l,           show: pct,                    max: 10, cost: 2500, growth: 2.5,
     needs: ['toolPower', 2], at: [4, 0], icon: 'M9 9h6v6H9zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.5 4.5L7 7M17 17l2.5 2.5M19.5 4.5L17 7M7 17l-2.5 2.5' },
+  { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke.',
+    value: l => l && 1 + 0.25 * l, show: v => v ? '× ' + num(v, 2) : 'keiner', max: 4, cost: 400000, growth: 2.2,
+    needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
   // Player
   { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',

@@ -34,10 +34,19 @@
       <button id="shopButton" type="button" aria-expanded="false" aria-controls="shop">Shop <kbd id="shopKey">E</kbd><span id="shopWay" title="Entfernung zum Shop in Blöcken" hidden></span></button>
     </div>
 
+    <div id="chat">
+      <ul id="chatLog" role="log" aria-label="Chat"></ul>
+      <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
+      <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
+    </div>
+
+    <div id="lag" class="hud" role="status" hidden><b>Es ruckelt</b><span id="lagText"></span></div>
+
     <div id="timer" class="hud">
       <div>
         <div id="playClock" title="Spielzeit">0:00</div>
         <div id="dayClock" title="Uhrzeit"></div>
+        <div id="speed" title="Bilder pro Sekunde auf diesem Gerät und Antwortzeit des Servers"></div>
       </div>
       <button id="menuButton" type="button" aria-expanded="false" aria-controls="menu">Menü <kbd>Esc</kbd></button>
     </div>
@@ -119,11 +128,13 @@
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
+            <tr><th scope="row">Laserbohrer halten</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
             <tr><th scope="row">Im Skilltree wählen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
             <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
+            <tr><th scope="row">Chat</th><td colspan="2">T</td></tr>
           </tbody>
         </table>
         <ul id="crowd" aria-label="Wer mitspielt"></ul>

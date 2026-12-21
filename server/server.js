@@ -4,12 +4,12 @@
    Settings (environment variables):
      PORT  port, default 8080
      HOST  address to listen on, default 0.0.0.0 = the whole network
-     DATA  folder for the save, default data/ next to this folder
+     DATA  folder for the save and the lag log (lag.log, see monitor.js), default data/
 
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   reset   income   replay
-   Messages to the browser: hello, places, state, income, replay, full (JSON) and the binary
+     maxAll   reset   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+   Messages to the browser: hello, places, state, income, replay, chat, stats, full (JSON) and the binary
    ones in protocol.js.
 
    There is no login: whoever reaches the port may play, cheat and restart the game. */
@@ -30,7 +30,8 @@ const SAVE = path.join(DATA, 'save.json');
 const SEND_EVERY = 1;              // ticks between two snapshots
 const STATE_EVERY = 12;            // ticks between two states (money, levels)
 const SAVE_MS = 10000;
-const PING_MS = 5000;              // whoever misses two pings in a row is gone
+const PING_MS = 2000, PINGS_MISSED = 5;   // whoever misses that many in a row is gone
+const CHAT_BURST = 5, CHAT_MS = 1500;     // that many messages at once, then one more per CHAT_MS
 const MAX_BACKLOG = 4 * 1024 * 1024;   // bytes waiting for a slow connection before it is cut
 const MAX_CONNECTIONS = 32;
 
@@ -39,6 +40,7 @@ for (const file of ['config.js', 'mountain.js', 'protocol.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: file });
 }
 const createGame = require('./sim.js');
+const createMonitor = require('./monitor.js');
 
 /* ---------- Save ---------- */
 
@@ -63,6 +65,7 @@ function openGame() {
   }
 }
 const game = openGame();
+const monitor = createMonitor(path.join(DATA, 'lag.log'));
 let unsaved = false;
 
 // First next to it, then rename: a crash while writing never damages the save
@@ -77,7 +80,7 @@ function saveNow() {
     console.error(`Could not save: ${error.message}`);
   }
 }
-setInterval(saveNow, SAVE_MS);
+setInterval(() => monitor.timed('saving', saveNow), SAVE_MS);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { saveNow(); process.exit(0); });
 
 /* ---------- Page ---------- */
@@ -114,7 +117,7 @@ function sameSite({ req }) {
   if (!origin) return true;
   try { return new URL(origin).host === host; } catch { return false; }
 }
-const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 1024, perMessageDeflate: false, verifyClient: sameSite });
+const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 4096, perMessageDeflate: false, verifyClient: sameSite });
 sockets.on('error', () => { /* the web server reports it, see the end */ });
 const connections = new Set();   // everybody who has joined: { ws, id, slots }
 
@@ -142,11 +145,12 @@ function join(ws, { id, two }) {
     ws.close();
     return null;
   }
-  const me = { ws, id, slots: [slot] };
+  const me = { ws, id, slots: [slot], chatFree: CHAT_BURST, chatAt: performance.now() };
   if (two === true) addSecond(me);
-  send(ws, { t: 'hello', build: BUILD, slots: me.slots, address: addresses()[0] || null, state: game.state() });
+  send(ws, { t: 'hello', build: BUILD, slots: me.slots, address: addresses()[0] || null, state: game.state(), chat });
   ws.send(game.world());
   connections.add(me);
+  monitor.join(slot);
   return me;
 }
 function addSecond(me) {
@@ -154,7 +158,34 @@ function addSecond(me) {
   if (slot >= 0) me.slots.push(slot);
 }
 
+/* ---------- Chat: only in memory, gone after a restart of the server ---------- */
+
+const chat = [];
+function say(me, text) {
+  if (typeof text !== 'string') return;
+  // One line without control characters or ones that turn the writing direction around
+  const clean = text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim();
+  const line = [...clean].slice(0, CONFIG.chatLength).join('');
+  if (!line) return;
+  const now = performance.now();
+  me.chatFree = Math.min(CHAT_BURST, me.chatFree + (now - me.chatAt) / CHAT_MS);
+  me.chatAt = now;
+  if (me.chatFree < 1) { send(me.ws, { t: 'chat', slot: null, text: 'Nicht so schnell, die Nachricht wurde nicht gesendet.' }); return; }
+  me.chatFree--;
+  const message = { slot: me.slots[0], text: line };
+  chat.push(message);
+  if (chat.length > CONFIG.chatKept) chat.shift();
+  broadcast(JSON.stringify({ t: 'chat', ...message }));
+}
+
+const STATS = ['fps', 'frame', 'gap', 'ping'];
 const HANDLERS = {
+  chat(me, { text }) { say(me, text); },
+  stats(me, m) {
+    if (!STATS.every(k => Number.isFinite(m[k]) && m[k] >= 0) || !Number.isFinite(m.at)) return;
+    monitor.report(me.slots[0], { fps: m.fps, frame: m.frame, gap: m.gap, ping: m.ping, paused: m.paused === true }, me.ws.line);
+    send(me.ws, { t: 'stats', at: m.at, server: Math.round(monitor.hang()) });
+  },
   keys(me, { p, k }) { if (me.slots[p] !== undefined && Number.isInteger(k)) game.setKeys(me.slots[p], k); },
   two(me, { on }) {
     if (on === true) addSecond(me);
@@ -183,44 +214,51 @@ sockets.on('connection', ws => {
   if (sockets.clients.size > MAX_CONNECTIONS) { ws.close(); return; }
   let me = null;
   ws.missed = 0;
-  ws.on('pong', () => { ws.missed = 0; });
+  ws.line = 0;       // ms for a ping, answered by the browser without the page
+  ws.on('pong', sent => { ws.missed = 0; ws.line = Math.max(0, performance.now() - Number(sent)) || 0; });
   ws.on('error', () => { /* close follows */ });
   ws.on('message', (data, isBinary) => {
     let m;
     try { m = JSON.parse(isBinary ? '' : data); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (!me) { if (m.t === 'join') me = join(ws, m); return; }
-    if (typeof m.t === 'string' && Object.hasOwn(HANDLERS, m.t)) HANDLERS[m.t](me, m);
+    if (typeof m.t === 'string' && Object.hasOwn(HANDLERS, m.t)) monitor.timed('answering players', () => HANDLERS[m.t](me, m));
   });
   ws.on('close', () => {
     if (!me) return;
     connections.delete(me);
+    monitor.leave(me.slots[0]);
     me.slots.forEach(game.leave);
   });
 });
 setInterval(() => {
   for (const ws of sockets.clients) {
-    if (++ws.missed > 2) ws.terminate();
-    else ws.ping();
+    if (++ws.missed > PINGS_MISSED) ws.terminate();
+    else ws.ping(String(performance.now()));
   }
 }, PING_MS);
 
 /* ---------- Clock: the game stands still while nobody is connected ---------- */
 
 const STEP_MS = 1000 / PROTOCOL.TICKS;
-let last = performance.now(), behind = 0, ticks = 0;
+let last = performance.now(), behind = 0, ticks = 0, steps = 0;
 
 setInterval(() => {
-  const now = performance.now();
-  behind = Math.min(behind + now - last, 250);   // after a hiccup the game rather loses time than rushes
+  const now = performance.now(), gap = now - last;
+  behind = Math.min(behind + gap, 250);   // after a hiccup the game rather loses time than rushes
   last = now;
-  if (!game.count()) { behind = 0; return; }
+  monitor.loop(gap, steps);   // what was measured since the last run is what filled this gap
+  steps = 0;
+  if (!game.count()) behind = 0;
   while (behind >= STEP_MS) {
     behind -= STEP_MS;
-    game.step();
+    steps++;
+    monitor.timed('calculating the game', game.step);
     unsaved = true;
-    if (++ticks % SEND_EVERY === 0) broadcast(game.snapshot());
-    if (ticks % STATE_EVERY === 0) sendState();
+    monitor.timed('sending', () => {
+      if (++ticks % SEND_EVERY === 0) broadcast(game.snapshot());
+      if (ticks % STATE_EVERY === 0) sendState();
+    });
   }
 }, 4);
 

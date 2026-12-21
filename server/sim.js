@@ -144,7 +144,8 @@ module.exports = function createGame(saved) {
 
   const makePlayer = slot => ({
     slot, id: null, x: C.spawnX + 2 - slot * 0.7, y: H - HH - EPS, vx: 0, vy: 0, face: 1,
-    left: false, right: false, up: false, down: false, team: false,
+    left: false, right: false, up: false, down: false, fire: false, team: false,
+    charge: 0, burned: 0, burnedFor: 0, burnedAt: 0,   // laser drill: 1 = hot, income not shown yet, for how long, block
     active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
   });
   const players = PLAYERS.map((_, slot) => makePlayer(slot));
@@ -192,16 +193,19 @@ module.exports = function createGame(saved) {
   }
 
   function updatePlayer(p, dt) {
-    const h = (p.right ? 1 : 0) - (p.left ? 1 : 0);
-    if (h) p.face = h;
-    const target = p.target = findTarget(p, h);
+    // While the laser drill runs, one stands still and the direction keys only aim
+    const laser = p.fire && S.laser > 0, side = (p.right ? 1 : 0) - (p.left ? 1 : 0);
+    const h = laser ? 0 : side, up = p.up && !laser;
+    if (side) p.face = side;
+    if (laser) p.aim = p.down ? [0, 1] : p.up ? [0, -1] : side ? [side, 0] : p.aim;
+    const target = p.target = laser ? null : findTarget(p, h), down = laser ? p.aim[1] > 0 : p.down;
 
     // Walking. When digging up or down, slide to the middle of the column.
     const col = Math.floor(p.x), toCenter = clamp((col + 0.5 - p.x) * 14, -4, 4);
-    const flying = p.up && !p.ground && S.jetpack > 0 && !p.dry;
+    const flying = up && !p.ground && S.jetpack > 0 && !p.dry;
     let want = h * (flying ? Math.max(S.moveSpeed, S.jetpack) : S.moveSpeed);
-    if (!h && p.down && Math.floor(p.y + HH + 0.1) < H) want = toCenter;
-    if (!h && p.up && p.bonk) want = toCenter;
+    if (!h && down && Math.floor(p.y + HH + 0.1) < H) want = toCenter;
+    if (!h && up && p.bonk) want = toCenter;
     p.vx += (want - p.vx) * Math.min(1, dt * 18);
 
     // Jumping and climbing
@@ -210,8 +214,8 @@ module.exports = function createGame(saved) {
     const l = Math.floor(p.x - HW - 0.2), r = Math.floor(p.x + HW + 0.2);
     const wall = solid(l, foot) || solid(r, foot);
     p.vy = Math.min(C.maxFall, p.vy + C.gravity * dt);
-    if (p.up && p.ground && !ceiling) p.vy = -Math.sqrt(2 * C.gravity * S.jumpHeight);
-    else if (p.up && wall && !p.ground) p.vy = Math.min(p.vy, -S.moveSpeed * C.climbFactor);
+    if (up && p.ground && !ceiling) p.vy = -Math.sqrt(2 * C.gravity * S.jumpHeight);
+    else if (up && wall && !p.ground) p.vy = Math.min(p.vy, -S.moveSpeed * C.climbFactor);
 
     // Jetpack: thrust until the flying speed is reached
     p.jet = flying;
@@ -225,6 +229,9 @@ module.exports = function createGame(saved) {
     if (p.vx) moveX(p, p.vx * dt);
     moveY(p, p.vy * dt);
     if (p.y < -C.skyLimit) { p.y = -C.skyLimit; p.vy = Math.max(0, p.vy); }
+
+    updateLaser(p, laser, dt);
+    if (laser) return;
 
     // Mining
     p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // carry the rest over, otherwise the hit rate is off
@@ -249,14 +256,48 @@ module.exports = function createGame(saved) {
 
   function strike(p, t) {
     p.cool += 1 / S.hitRate;
+    strikes.push({ slot: p.slot, i: t.y * W + t.x, dir: t.dir, gain: hit(p, t.x, t.y) });
+  }
+  // One hit on a block and, with splash, its neighbours. Returns the gain.
+  function hit(p, x, y) {
     const power = hitPower();
-    let gain = damage(t.x, t.y, power, p.slot, p.team);
+    let gain = damage(x, y, power, p.slot, p.team);
     if (S.splash > 0) {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        if (dx || dy) gain += damage(t.x + dx, t.y + dy, power * S.splash, p.slot, p.team);
+        if (dx || dy) gain += damage(x + dx, y + dy, power * S.splash, p.slot, p.team);
       }
     }
-    strikes.push({ slot: p.slot, i: t.y * W + t.x, dir: t.dir, gain });
+    return gain;
+  }
+
+  /* Laser drill: hits like the pickaxe, only S.laser times as often, always the first block in
+     a straight line, however far away. That way it is exactly that much faster in every rock. */
+  function laserTarget(p) {
+    const [dx, dy] = p.aim;
+    let x = Math.floor(p.x) + dx, y = Math.floor(p.y) + dy;
+    if (dy < 0) y = Math.min(y, H - 1);
+    while (x >= 0 && x < W && y < H && (y >= 0 || dy >= 0)) {
+      if (minable(x, y)) return { x, y };
+      if (y < 0 && dx) return null;   // above the world there is nothing to hit sideways
+      x += dx;
+      y += dy;
+    }
+    return null;
+  }
+  function updateLaser(p, on, dt) {
+    p.burnedFor += dt;
+    if (p.burned > 0 && (!on || p.burnedFor >= C.laserSum)) {
+      strikes.push({ slot: p.slot, i: p.burnedAt, dir: p.aim, gain: p.burned, laser: true });
+      p.burned = p.burnedFor = 0;
+    }
+    if (!on) { p.charge = 0; return; }
+    p.charge = Math.min(1, p.charge + dt / C.laserCharge);
+    const t = p.charge < 1 ? null : laserTarget(p);
+    p.cool = Math.max(t ? -dt : 0, p.cool - dt);
+    if (!t || p.cool > 0) return;
+    p.cool += 1 / (S.hitRate * S.laser);
+    p.burned += hit(p, t.x, t.y);
+    p.burnedAt = t.y * W + t.x;
   }
 
   function moveX(p, dx) {
