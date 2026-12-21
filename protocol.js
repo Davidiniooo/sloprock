@@ -101,12 +101,13 @@ const PROTOCOL = (() => {
   const LAG = { fps: 40, frame: 150, gap: 150, ping: 150, server: 80, pause: 1000 };
 
   function judgeLag({ fps, frame, gap, ping, paused }, server) {
-    const causes = [];
+    const causes = [], slow = paused || fps < LAG.fps || frame >= LAG.frame;
     if (server >= LAG.server) causes.push('server');
     if (paused) causes.push('pause');
-    else if (fps < LAG.fps || frame >= LAG.frame) causes.push('client');
-    // Anything above also delays messages. Only what it does not explain is down to the network.
-    if (!causes.length && (gap >= LAG.gap || ping >= LAG.ping)) causes.push('network');
+    else if (slow) causes.push('client');
+    // A hang on either side also delays the messages. The network is only to blame for the rest.
+    const explained = server + (slow ? frame : 0);
+    if (gap - explained >= LAG.gap || ping - explained >= LAG.ping) causes.push('network');
     return causes;
   }
 

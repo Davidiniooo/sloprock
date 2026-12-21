@@ -6,8 +6,9 @@
   const C = CONFIG;
   const W = C.worldWidth, H = C.worldHeight;
   const PW = 0.7, PH = 0.9, HH = PH / 2;
-  const DELAY = 0.04;          // seconds the picture lags behind the server, so that late messages do not jerk
-  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id';
+  // Seconds the picture lags behind the server, so that late messages do not jerk. Adapts to the connection.
+  const DELAY_MIN = 0.025, DELAY_MAX = 0.2, DELAY_SPARE = 0.02;
+  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'];
   const $ = id => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -36,7 +37,11 @@
   const costOf = u => costAt(u, level[u.id]);
   const canAfford = cost => cheat || money >= cost;
   const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
-  const buy = u => send({ t: 'buy', p: Math.max(0, players.indexOf(buyer)), id: u.id });
+  function buy(u) {
+    if (canShop(buyer)) { send({ t: 'buy', p: Math.max(0, players.indexOf(buyer)), id: u.id }); return; }
+    $('shopFar').classList.add('nudge');
+    setTimeout(() => $('shopFar').classList.remove('nudge'), 350);
+  }
 
   const zeros = () => SOURCES.map(() => 0);
   const makeSeries = () => ({ step: C.historyStep, time: 0, cur: zeros(), rows: [] });
@@ -54,6 +59,8 @@
   const NOBODY = makePerson(-1);         // stands in for the second player while there is none
   let players = [people[0], NOBODY];
   let wantTwo = false;                   // split screen is switched on
+  let names = [];                        // chosen name of each slot, null = none
+  const nameOf = slot => names[slot] || `Spieler ${slot + 1}`;
   const two = () => players[1] !== NOBODY;
   const near = (p, q) => p !== q && p.active && q.active && Math.hypot(p.x - q.x, p.y - q.y) <= C.teamRadius;
   const teamActive = () => players.some(p => people.some(q => near(p, q)));
@@ -139,7 +146,7 @@
     const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     let full = false;
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo });
+    ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo, names: NAME_KEYS.map(k => stored(browser, k) || '') });
     ws.onmessage = e => {
       if (typeof e.data !== 'string') { receive(e.data); return; }
       const m = JSON.parse(e.data);
@@ -161,8 +168,10 @@
       if (build && build !== m.build) { location.reload(); return; }   // the server was updated
       build = m.build;
       address = m.address;
-      queue.length = 0;
-      offset = null;
+      queue.length = arrivals.length = 0;
+      shift = null;
+      delay = DELAY_MIN + DELAY_SPARE;
+      names = m.names;
       sentKeys.fill(0);
       wasOver = null;
       showNotice(null);
@@ -192,13 +201,17 @@
     },
     replay(m) { startReplay(m); },
     chat(m) { showMessage(m); },
+    names(m) { names = m.names; updatePanel(); },
+    note(m) { noteSaved(m); },
     stats(m) { answerLag(m); },
   };
 
   /* ---------- Snapshots: played back a moment later, positions in between are interpolated ---------- */
 
   const queue = [];        // snapshots, queue[0] is the last one already reached
-  let offset = null;       // server clock minus our clock, in seconds
+  const arrivals = [];     // of the last second: server clock minus our clock when a snapshot came in
+  let delay = DELAY_MIN + DELAY_SPARE;   // what this connection needs to run smoothly
+  let shift = null;        // what is added to our clock to get the moment that is drawn
   const drones = [];
 
   function receive(buffer) {
@@ -207,10 +220,13 @@
     s.time = s.tick / PROTOCOL.TICKS;
     lag.gap = Math.max(lag.gap, performance.now() - lag.heard);
     lag.heard = performance.now();
-    // The fastest messages tell the true difference between the clocks, so follow them quickly and slow ones hardly
-    const seen = s.time - performance.now() / 1000;
-    if (offset === null || Math.abs(seen - offset) > 0.5) offset = seen;
-    else offset += (seen - offset) * (seen > offset ? 0.2 : 0.01);
+    /* The fastest message of the last second tells the true difference between the clocks, the
+       others were late. The delay covers the latest ones and only slowly gets shorter again.
+       Real interruptions are left out, no delay could hide those. */
+    arrivals.push(s.time - performance.now() / 1000);
+    if (arrivals.length > PROTOCOL.TICKS) arrivals.shift();
+    const late = Math.max(...arrivals) - arrivals[arrivals.length - 1];
+    delay = clamp(late > DELAY_MAX ? delay : Math.max(delay - 0.0001, late + DELAY_SPARE), DELAY_MIN, DELAY_MAX);
     queue.push(s);
     // Nothing is drawn while the tab is in the background: just keep the mountain up to date
     while (queue.length > 60) reach(queue[1], true);
@@ -257,9 +273,13 @@
     updatePanel();
   }
 
-  function playBack() {
+  function playBack(dt) {
     if (!queue.length) return;
-    const now = performance.now() / 1000 + offset - DELAY;
+    // Changes are spread out: the picture runs slightly slower or faster for a moment instead of jumping
+    const goal = Math.max(...arrivals) - delay;
+    if (shift === null || Math.abs(goal - shift) > 0.5) shift = goal;
+    else shift += clamp(goal - shift, -0.3 * dt, 0.1 * dt);
+    const now = performance.now() / 1000 + shift;
     if (!queue[0].started) { queue[0].started = true; apply(queue[0], false); }
     while (queue.length > 1 && queue[1].time <= now) reach(queue[1], false);
     const [from, to = from] = queue;
@@ -548,7 +568,7 @@
   function drawPlayer(p, ox, oy, s) {
     const x = ox + p.x * s, y = oy + p.y * s;
     // Above the head: at first the keys, later the number of everybody who sits elsewhere
-    const mine = players.indexOf(p), tag = mine < 0 ? String(p.slot + 1) : p.moved ? '' : KEYTAGS[mine];
+    const mine = players.indexOf(p), tag = mine < 0 ? names[p.slot] || String(p.slot + 1) : p.moved ? '' : KEYTAGS[mine];
     if (tag) {
       ctx.fillStyle = INK;
       ctx.textAlign = 'center';
@@ -824,7 +844,7 @@
     const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
     const crowd = people.filter(p => p.active);
-    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color, crowd.length > 1 ? p.slot + 1 : '');
+    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color, crowd.length > 1 ? names[p.slot] || String(p.slot + 1) : '');
   }
   function markPlayer(g, x, foot, s, color, label = '') {
     const w = Math.max(PW * s, 6 * dpr), h = w * 1.25;
@@ -940,7 +960,7 @@
     return [1, 2, 5, 10].find(f => f * p >= raw) * p;
   }
 
-  const cells = [], rowsOf = [];
+  const cells = [], rowsOf = [], titles = [];
   // Places nobody has played on stay out of the table and the explanation
   const listed = (k, sum) => k >= FROM_DRONES || sum > 0 || people[k].active;
   function buildIncomeTable() {
@@ -953,7 +973,10 @@
         key.style.background = color;
         th.append(key);
       }
-      th.append(name);
+      const title = document.createElement('span');
+      title.textContent = name;
+      titles.push(title);
+      th.append(title);
       tr.append(th, sum, share);
       $('incomeRows').append(tr);
       cells.push([sum, share]);
@@ -969,6 +992,7 @@
       setText(cells[k][0], short(v));
       setText(cells[k][1], total ? pct(v / total) : '0 %');
       rowsOf[k].hidden = !listed(k, v);
+      if (k < FROM_DRONES) setText(titles[k], nameOf(k));
     });
 
     const g = chartCtx;
@@ -1044,7 +1068,7 @@
     const head = document.createElement('p');
     head.textContent = `${clock(start)} bis ${clock(start + step)}`;
     tip.append(head);
-    for (let k = SOURCES.length - 1; k >= 0; k--) if (k >= FROM_DRONES || row[k] > 0) line(row[k], SOURCES[k].name, SOURCES[k].color);
+    for (let k = SOURCES.length - 1; k >= 0; k--) if (k >= FROM_DRONES || row[k] > 0) line(row[k], k < FROM_DRONES ? nameOf(k) : SOURCES[k].name, SOURCES[k].color);
     line(row.reduce((a, v) => a + v, 0), 'Zusammen');
     tip.hidden = false;
     tip.style.left = (x + tip.offsetWidth + 18 > w ? x - tip.offsetWidth - 14 : x + 14) + 'px';
@@ -1133,13 +1157,17 @@
   }
 
   // Colours and prices in the tree, text below it. Returns whether anything is affordable.
+  // Too far from the stand everything can be looked at, but nothing bought.
   function updateTree() {
     let any = false;
+    const here = canShop(buyer);
     for (const { u, el, cost, link } of nodes) {
-      const l = level[u.id], open = unlocked(u), max = l >= u.max, price = costOf(u), can = open && !max && canAfford(price);
-      any = any || can;
+      const l = level[u.id], open = unlocked(u), max = l >= u.max, price = costOf(u);
+      const ready = open && !max && canAfford(price), can = ready && here;
+      any = any || ready;
       setText(cost, max ? 'Max' : open ? short(price) : 'gesperrt');
       el.classList.toggle('can', can);
+      el.classList.toggle('ready', ready && !here);
       el.classList.toggle('max', max);
       el.classList.toggle('locked', !open);
       el.classList.toggle('shown', u === shown);
@@ -1155,7 +1183,9 @@
     const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
     setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
     setText($('upKey'), buyer === players[1] ? 'Enter' : 'Leertaste');
-    $('upKey').hidden = max || !unlocked(u) || !canAfford(costOf(u));
+    $('upKey').hidden = !here || max || !unlocked(u) || !canAfford(costOf(u));
+    $('shopFar').hidden = here;
+    if (!here) setText($('shopFar'), `Zu weit weg zum Kaufen. Zum Stand: ${wayToShop(buyer)} Blöcke`);
     return any;
   }
   $('maxAll').addEventListener('click', e => {
@@ -1164,17 +1194,17 @@
   });
 
   const shopDistance = p => Math.hypot(p.x - C.shopX, p.y - H);
+  const wayToShop = p => p.x > C.shopX ? `← ${Math.round(shopDistance(p))}` : `${Math.round(shopDistance(p))} →`;
   const atShop = p => p.active && shopDistance(p) <= C.shopRadius;
-  // With "Shop überall" the place does not matter.
+  // The shop opens anywhere, but buying takes the stand, unless there is "Shop überall".
   const canShop = p => p.active && (S.shopAnywhere > 0 || atShop(p));
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton' };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
-    if (id === 'shop' && !canShop(buyer)) id = null;
     for (const [win, button] of Object.entries(WINDOWS)) {
       $(win).hidden = win !== id;
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
@@ -1182,16 +1212,18 @@
     if (id === 'menu') releaseKeys();
     if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
     if (id === 'incomeScreen') send({ t: 'income' });
+    if (id === 'notes') { releaseKeys(); setText($('noteState'), ''); $('noteText').focus(); }
+    else if (document.activeElement === $('noteText')) $('noteText').blur();
     disarmReset();
     if (id) updatePanel();
   }
   const toggleWindow = id => showWindow(isOpen(id) ? null : id);
 
-  // Opens the shop for p, or for the other player if p cannot shop right now.
+  // Opens the shop for p, or for the first player if there is no second one.
   function toggleShop(p) {
-    const who = [p, ...players].find(canShop), again = isOpen('shop') && who === buyer;
-    if (who) buyer = who;
-    showWindow(who && !again ? 'shop' : null);
+    const who = p.active ? p : players[0], again = isOpen('shop') && who === buyer;
+    buyer = who;
+    showWindow(again ? null : 'shop');
   }
   function placeShop() {
     const half = players[1].active, i = players.indexOf(buyer);
@@ -1203,7 +1235,7 @@
     $('maxAll').disabled = UPGRADES.every(u => level[u.id] >= u.max);
     $('shopColor').style.background = buyer.color;
     setText($('shopExit'), i ? '+' : 'E');
-    setText($('shopWho'), `Spieler ${buyer.slot + 1} kauft ein`);
+    setText($('shopWho'), `${nameOf(buyer.slot)} kauft ein`);
     setText($('shopMoney'), $('money').textContent);
   }
 
@@ -1231,6 +1263,10 @@
       e.preventDefault();   // otherwise the t ends up in the message
       openChat();
     }
+    if (e.code === 'KeyN') {
+      e.preventDefault();
+      showWindow('notes');
+    }
   });
   $('cheatButton').addEventListener('click', () => send({ t: 'cheat', on: !cheat }));
   $('twoButton').addEventListener('click', () => {
@@ -1242,10 +1278,10 @@
   /* ---------- Chat ---------- */
 
   const chatInput = $('chatInput');
-  const typing = () => document.activeElement === chatInput;
+  const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && !document.activeElement.closest('[hidden]');
 
   function openChat() {
-    if (['mapScreen', 'incomeScreen', 'replay', 'menu'].some(isOpen)) showWindow(null);   // they would cover it
+    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes'].some(isOpen)) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
     $('chatButton').hidden = true;
@@ -1259,14 +1295,14 @@
     $('chat').classList.remove('open');
     chatInput.blur();
   }
-  function addMessage({ slot, text }, old) {
+  function addMessage({ slot, name, text }, old) {
     const li = document.createElement('li');
     if (slot === null) li.className = 'note';
     else {
       const key = document.createElement('i'), who = document.createElement('b');
       key.className = 'person';
       key.style.background = PLAYERS[slot].color;
-      who.textContent = `Spieler ${slot + 1}`;
+      who.textContent = name;
       li.append(key, who, ' ');
     }
     li.append(text);
@@ -1295,6 +1331,45 @@
     if (text && !send({ t: 'chat', text })) { showMessage({ slot: null, text: 'Keine Verbindung, die Nachricht wurde nicht gesendet.' }); return; }
     chatInput.value = '';
     closeChat();
+  });
+
+  /* ---------- Names ---------- */
+
+  NAME_KEYS.forEach((key, p) => {
+    const input = $(`nameInput${p + 1}`);
+    input.maxLength = C.nameLength;
+    input.value = stored(browser, key) || '';
+    let last = input.value;
+    const commit = () => {
+      if (input.value === last) return;
+      last = input.value;
+      keep(browser, key, input.value.trim());
+      send({ t: 'name', p, name: input.value });
+    };
+    input.addEventListener('blur', commit);
+    input.addEventListener('keydown', e => {
+      if (!e.isComposing && ['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) { e.stopPropagation(); e.preventDefault(); commit(); input.blur(); }
+    });
+  });
+
+  /* ---------- Developer notes: the server adds time, position and progress and writes them to a file ---------- */
+
+  const noteText = $('noteText');
+  noteText.maxLength = C.noteLength;
+  function saveNote() {
+    if (!noteText.value.trim()) return;
+    setText($('noteState'), send({ t: 'note', text: noteText.value }) ? 'Speichere …' : 'Keine Verbindung, nicht gespeichert.');
+  }
+  // The text stays until the server confirms that it is in the file
+  function noteSaved({ error, file }) {
+    setText($('noteState'), error || `Gespeichert in ${file}`);
+    if (!error) noteText.value = '';
+  }
+  $('noteSave').addEventListener('click', () => { saveNote(); noteText.focus(); });
+  noteText.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.code === 'Escape') { e.stopPropagation(); showWindow(null); }
+    if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
   });
 
   /* ---------- Why does it stutter? Checked once a second, judged like in the log of the server ---------- */
@@ -1379,12 +1454,9 @@
     $('intro').hidden = minedBlocks >= 8;
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
-    if (isOpen('shop') && !canShop(buyer)) showWindow(null);
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
-    $('shopKey').hidden = !near;
     $('shopWay').hidden = near;
-    setText($('shopWay'), p.x > C.shopX ? `← ${Math.round(shopDistance(p))}` : `${Math.round(shopDistance(p))} →`);
-    $('shopButton').setAttribute('aria-disabled', String(!near));
+    setText($('shopWay'), wayToShop(p));
     setText($('mapTitle'), $('progress').textContent);
     setText($('mapCount'), `${minedBlocks.toLocaleString('de-DE')} von ${totalBlocks.toLocaleString('de-DE')} Blöcken`);
     drawMap();
@@ -1395,15 +1467,18 @@
     setText($('twoButton'), second ? 'Zweiten Spieler hier entfernen' : 'Zu zweit an diesem Gerät spielen');
     $('twoButton').setAttribute('aria-pressed', String(second));
     $('twoButton').disabled = full && !second;
-    setText($('nameOne'), `Spieler ${players[0].slot + 1}`);
-    setText($('nameTwo'), second ? `Spieler ${players[1].slot + 1}` : 'auch');
+    setText($('nameOne'), nameOf(players[0].slot));
+    setText($('nameTwo'), second ? nameOf(players[1].slot) : 'auch');
     $('colorOne').style.background = players[0].color;
     $('colorTwo').style.background = players[1].color;
     $('colorTwo').hidden = !second;
+    $('nameInput2').hidden = !second;
+    $('nameInput1').placeholder = `Spieler ${players[0].slot + 1}`;
+    $('nameInput2').placeholder = `Spieler ${players[1].slot + 1}`;
     // The address others need. "localhost" only works on the computer of the server itself.
     const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     setText($('address'), here ? address || location.origin : location.origin);
-    const list = crowd.map(p => p.slot).join();
+    const list = crowd.map(p => p.slot + nameOf(p.slot)).join();
     if ($('crowd').dataset.list === list) return;
     $('crowd').dataset.list = list;
     $('crowd').textContent = '';
@@ -1411,7 +1486,7 @@
       const li = document.createElement('li'), key = document.createElement('i');
       key.className = 'person';
       key.style.background = p.color;
-      li.append(key, `Spieler ${p.slot + 1}`);
+      li.append(key, nameOf(p.slot));
       $('crowd').append(li);
     }
   }
@@ -1451,7 +1526,7 @@
     lag.frames++;
     lag.frame = Math.max(lag.frame, real - lag.drawn);
     lag.drawn = real;
-    playBack();
+    playBack(dt);
     updateLooks(dt);
     updateEffects(dt);
     updateCamera(dt);

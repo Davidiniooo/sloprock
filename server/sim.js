@@ -271,7 +271,9 @@ module.exports = function createGame(saved) {
   }
 
   /* Laser drill: hits like the pickaxe, only S.laser times as often, always the first block in
-     a straight line, however far away. That way it is exactly that much faster in every rock. */
+     a straight line, however far away. The pickaxe also has to walk through its tunnel, so the
+     beam advances at most S.laser times as fast as one walks. That way it is exactly that much
+     faster in every rock. */
   function laserTarget(p) {
     const [dx, dy] = p.aim;
     let x = Math.floor(p.x) + dx, y = Math.floor(p.y) + dy;
@@ -295,8 +297,11 @@ module.exports = function createGame(saved) {
     const t = p.charge < 1 ? null : laserTarget(p);
     p.cool = Math.max(t ? -dt : 0, p.cool - dt);
     if (!t || p.cool > 0) return;
-    p.cool += 1 / (S.hitRate * S.laser);
+    // Splash also breaks the block behind the first one
+    const [dx, dy] = p.aim, ahead = () => (minable(t.x, t.y) ? 1 : 0) + (minable(t.x + dx, t.y + dy) ? 1 : 0);
+    const before = ahead();
     p.burned += hit(p, t.x, t.y);
+    p.cool += Math.max(1 / S.hitRate, (before - ahead()) / S.moveSpeed) / S.laser;
     p.burnedAt = t.y * W + t.x;
   }
 
@@ -491,6 +496,13 @@ module.exports = function createGame(saved) {
     earnedMark = earned;
   }
 
+  // Damage of the whole mountain. A plain loop: everybody waits while this runs.
+  function world() {
+    const hurt = new Uint8Array(W * H);
+    for (let i = 0; i < hurt.length; i++) hurt[i] = hurtOf(i);
+    return PROTOCOL.encodeWorld(hurt);
+  }
+
   // Everybody's position plus everything that happened since the last call
   function snapshot() {
     const buffer = PROTOCOL.encodeSnapshot({ tick, players: present(), drones, strikes, changes });
@@ -511,7 +523,7 @@ module.exports = function createGame(saved) {
     join, leave, setKeys, buy, maxAll, reset, step, snapshot, save,
     setCheat(on) { cheat = on; },
     count: () => present().length,
-    world: () => PROTOCOL.encodeWorld(Uint8Array.from(block, (_, i) => hurtOf(i))),
+    world,
     state: () => ({ money, rate, playTime, level, cheat, won }),
     income: () => ({ playTime, series: income }),
     replay: () => ({ times: packTimes(), trail }),

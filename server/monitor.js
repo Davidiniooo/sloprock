@@ -19,7 +19,8 @@ const MAX_BYTES = 2 * 1024 * 1024;   // then the log moves to .old and a new one
 
 const ms = v => `${Math.round(v)} ms`;
 
-module.exports = function createMonitor(file) {
+// nameOf(slot) = how a player is called in the log
+module.exports = function createMonitor(file, nameOf) {
   let size = 0;
   try { size = fs.statSync(file).size; } catch { /* no log yet */ }
 
@@ -76,11 +77,12 @@ module.exports = function createMonitor(file) {
   function report(slot, stats, line) {
     const seen = watched.get(slot);
     if (!seen) return;
+    seen.last = stats;
     const causes = PROTOCOL.judgeLag(stats, hang());
     if (stats.paused !== seen.paused) {
       seen.paused = stats.paused;
-      write(stats.paused ? `PAUSE        Spieler ${slot + 1}: tab in the background, or the browser stood still for ${ms(stats.frame)}`
-        : `PAUSE over   Spieler ${slot + 1}`, true);
+      write(stats.paused ? `PAUSE        ${nameOf(slot)}: tab in the background, or the browser stood still for ${ms(stats.frame)}`
+        : `PAUSE over   ${nameOf(slot)}`, true);
     }
     for (const w of [seen.check, seen.minute]) {
       if (!stats.paused) {
@@ -102,7 +104,7 @@ module.exports = function createMonitor(file) {
     check = fresh();
     for (const [slot, seen] of watched) {
       for (const cause of ['client', 'network']) {
-        if (seen.check.causes.has(cause)) write(`LAG ${cause.padEnd(8)} Spieler ${slot + 1}: ${values(seen.check)}`, true);
+        if (seen.check.causes.has(cause)) write(`LAG ${cause.padEnd(8)} ${nameOf(slot)}: ${values(seen.check)}`, true);
       }
       seen.check = calm();
     }
@@ -112,10 +114,16 @@ module.exports = function createMonitor(file) {
     const seconds = (performance.now() - minute.since) / 1000;
     if (watched.size) {
       write(`ok server    ${Math.round(minute.steps / seconds)} steps/s, busy ${(minute.busy / seconds / 10).toFixed(1)} %, longest gap ${ms(minute.longest)}, hangs ${minute.hangs}`);
-      for (const [slot, seen] of watched) { write(`ok client    Spieler ${slot + 1}: ${values(seen.minute)}`); seen.minute = calm(); }
+      for (const [slot, seen] of watched) { write(`ok client    ${nameOf(slot)}: ${values(seen.minute)}`); seen.minute = calm(); }
     }
     minute = fresh();
   }, SUMMARY_MS).unref();
 
-  return { timed, loop, hang, join, leave, report };
+  // The latest values in one line, for the developer notes
+  const latest = slot => {
+    const last = watched.get(slot)?.last;
+    return last ? `${Math.round(last.fps)} Bilder/s, Ping ${ms(last.ping)}` : '';
+  };
+
+  return { timed, loop, hang, join, leave, report, latest };
 };

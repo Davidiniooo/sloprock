@@ -37,6 +37,10 @@ const CONFIG = {
   chatKept: 30,           // messages somebody who joins still gets to see
   chatSeconds: 12,        // how long a new message stays visible
 
+  // Names and developer notes
+  nameLength: 16,
+  noteLength: 2000,
+
   // Drones
   droneRange: 7,          // blocks a drone flies in the time of one shot
   droneSight: 25,         // blocks around a drone in which it looks for targets
@@ -180,7 +184,7 @@ const UPGRADES = [
   { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block das Fünffache bringt.',
     value: l => 0.03 * l,          show: pct,                    max: 10, cost: 150, growth: 3.3,
     needs: ['valueMult', 3], at: [5, 1], icon: 'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z' },
-  { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach öffnet E den Shop an jedem Ort.',
+  { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach könnt ihr an jedem Ort kaufen, nicht nur am Stand.',
     value: l => l,                 show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
     needs: ['valueMult', 10], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
   { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange mindestens zwei Spieler nah beieinander sind.',

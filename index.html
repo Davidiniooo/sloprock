@@ -37,7 +37,10 @@
     <div id="chat">
       <ul id="chatLog" role="log" aria-label="Chat"></ul>
       <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
-      <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
+      <div class="buttons">
+        <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
+        <button id="notesButton" type="button" aria-expanded="false" aria-controls="notes">Notiz <kbd>N</kbd></button>
+      </div>
     </div>
 
     <div id="lag" class="hud" role="status" hidden><b>Es ruckelt</b><span id="lagText"></span></div>
@@ -58,12 +61,20 @@
         <b id="shopMoney"></b>
         <button id="shopClose" class="close" type="button">Schließen <kbd id="shopExit"></kbd></button>
       </header>
+      <p id="shopFar" role="status" hidden></p>
       <div id="tree"></div>
       <div id="detail">
         <b id="upName"></b><span id="upLevel"></span>
         <p id="upInfo"></p>
         <span id="upValue"></span><span><span id="upCost"></span> <kbd id="upKey"></kbd></span>
       </div>
+    </section>
+
+    <section id="notes" aria-label="Entwicklernotiz" hidden>
+      <header><h1>Entwicklernotiz</h1><button class="close" type="button">Schließen <kbd>Esc</kbd></button></header>
+      <textarea id="noteText" rows="6" placeholder="Was ist dir beim Testen aufgefallen?" aria-label="Notiz"></textarea>
+      <p>Uhrzeit, Name, Spielzeit, Position und Spielstand kommen automatisch dazu.</p>
+      <footer><button id="noteSave" type="button">Speichern <kbd>Strg Enter</kbd></button><span id="noteState" role="status"></span></footer>
     </section>
 
     <section id="mapScreen" class="screen" aria-label="Karte" hidden>
@@ -121,6 +132,7 @@
       <div>
         <h1>Menü</h1>
         <button class="close" type="button">Weiterspielen <kbd>Esc</kbd></button>
+        <div id="names"><label for="nameInput1">Name</label><input id="nameInput1" type="text" autocomplete="off"><input id="nameInput2" type="text" autocomplete="off" aria-label="Name des zweiten Spielers" hidden></div>
         <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
         <button id="reset" type="button">Für alle neu starten</button>
@@ -135,6 +147,7 @@
             <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
             <tr><th scope="row">Chat</th><td colspan="2">T</td></tr>
+            <tr><th scope="row">Entwicklernotiz</th><td colspan="2">N</td></tr>
           </tbody>
         </table>
         <ul id="crowd" aria-label="Wer mitspielt"></ul>
