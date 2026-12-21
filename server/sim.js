@@ -1,0 +1,481 @@
+'use strict';
+
+/* The rules of the game: mountain, money, upgrades, players and drones. Knows nothing about
+   the network. config.js, mountain.js and protocol.js are globals, server.js loads them.
+   createGame(saved) starts from a save (see save below) or, without one, from scratch. */
+
+const C = CONFIG;
+const W = C.worldWidth, H = C.worldHeight;
+const PW = 0.7, PH = 0.9, HW = PW / 2, HH = PH / 2, EPS = 1e-4;
+const STEP = 1 / PROTOCOL.TICKS;
+const SHOP_SLACK = 0.5;     // blocks: browsers see positions slightly late, do not refuse at the edge
+const REMEMBER = 200;       // positions of this many people who left are kept
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const { origin, ore, total: totalBlocks } = MOUNTAIN;
+const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? C.oreHp : 1);
+const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? C.oreValue : 1);
+
+module.exports = function createGame(saved) {
+  /* ---------- Mountain ---------- */
+
+  const block = new Uint8Array(W * H);    // 0 = empty, otherwise layer index + 1
+  const hp = new Float64Array(W * H);
+  const colTop = new Int16Array(W);       // topmost block of each column
+  const minedAt = new Uint16Array(W * H);   // play time in seconds when a block broke, 0 = not yet or unknown
+  let minedBlocks = 0;
+
+  function resetMountain() {
+    minedBlocks = 0;
+    minedAt.fill(0);
+    for (let i = 0; i < W * H; i++) {
+      block[i] = origin[i];
+      hp[i] = block[i] ? maxHp(i) : 0;
+    }
+    for (let x = 0; x < W; x++) { colTop[x] = 0; settleTop(x); }
+  }
+  function settleTop(x) {
+    while (colTop[x] < H && !block[colTop[x] * W + x]) colTop[x]++;
+  }
+  function solid(x, y) {
+    if (y >= H || x < 0 || x >= W) return true;
+    return y >= 0 && block[y * W + x] > 0;
+  }
+  const minable = (x, y) => x >= 0 && x < W && y >= 0 && y < H && block[y * W + x] > 0;
+
+  // Damage as the browsers get it: 0 = untouched, PROTOCOL.GONE = broken
+  function hurtOf(i) {
+    if (!origin[i]) return 0;
+    if (!block[i]) return PROTOCOL.GONE;
+    const share = 1 - hp[i] / maxHp(i);
+    return share > 0 ? clamp(Math.round(share * 255), 1, PROTOCOL.GONE - 1) : 0;
+  }
+
+  /* ---------- Progress, money, upgrades ---------- */
+
+  const level = {};
+  const S = {};            // current value of every upgrade variable
+  let money = 0, earned = 0, playTime = 0, won = false, tick = 0;
+  let rate = 0, earnedMark = 0;
+  let cheat = false;       // everything is affordable, the real money stays untouched
+
+  // What happened since the last snapshot
+  let strikes = [], changes = new Map();
+
+  function refreshStats() {
+    for (const u of UPGRADES) S[u.id] = u.value(level[u.id]);
+  }
+  const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
+  const canShop = p => p.active && (S.shopAnywhere > 0 || Math.hypot(p.x - C.shopX, p.y - H) <= C.shopRadius + SHOP_SLACK);
+
+  function buy(slot, id) {
+    const u = UPGRADES.find(o => o.id === id);
+    if (!u || !canShop(players[slot])) return false;
+    const cost = costAt(u, level[u.id]);
+    if (level[u.id] >= u.max || !unlocked(u) || !(cheat || money >= cost)) return false;
+    if (!cheat) money -= cost;
+    level[u.id]++;
+    refreshStats();
+    syncDrones();
+    return true;
+  }
+  function maxAll() {
+    if (!cheat) return;
+    for (const u of UPGRADES) level[u.id] = u.max;
+    refreshStats();
+    syncDrones();
+  }
+
+  /* Income by source, in time slices. "recent" holds the last minutes, "all" the
+     whole game: once "all" is full, every two slices are merged into one. */
+  const zeros = () => SOURCES.map(() => 0);
+  const makeSeries = merge => ({ merge, step: C.historyStep, time: 0, cur: zeros(), rows: [] });
+  const income = { recent: makeSeries(false), all: makeSeries(true) };
+
+  function book(source, amount) {
+    income.recent.cur[source] += amount;
+    income.all.cur[source] += amount;
+  }
+  function advanceIncome(dt) {
+    for (const s of Object.values(income)) {
+      s.time += dt;
+      if (s.time < s.step - 1e-6) continue;
+      s.rows.push(s.cur);
+      s.cur = zeros();
+      s.time = 0;
+      if (s.rows.length < C.historyMax + (s.merge ? 0 : 1)) continue;
+      if (!s.merge) { s.rows.shift(); continue; }
+      const half = [];
+      for (let i = 0; i < s.rows.length; i += 2) half.push(s.rows[i].map((v, k) => v + s.rows[i + 1][k]));
+      s.rows = half;
+      s.step *= 2;
+    }
+  }
+
+  // Damages a block. Returns the gain if it breaks. team = the team bonus applies.
+  function damage(x, y, amount, source, team) {
+    if (!minable(x, y)) return 0;
+    const i = y * W + x;
+    hp[i] -= amount;
+    if (hp[i] > 0) { changes.set(i, hurtOf(i)); return 0; }
+
+    block[i] = 0;
+    changes.set(i, PROTOCOL.GONE);
+    minedAt[i] = clamp(Math.ceil(playTime), 1, 65535);
+    minedBlocks++;
+    if (colTop[x] === y) settleTop(x);
+
+    const base = baseValue(i) * S.valueMult;
+    const extra = team ? base * S.teamBonus : 0;
+    const luck = Math.random() < S.luck ? (base + extra) * (C.luckMultiplier - 1) : 0;
+    const gain = base + extra + luck;
+    book(source, base);
+    book(FROM_TEAM, extra);
+    book(FROM_LUCK, luck);
+    money += gain;
+    earned += gain;
+    if (minedBlocks === totalBlocks) won = true;
+    return gain;
+  }
+
+  const hitPower = () => S.hitDamage * S.toolPower;
+
+  /* ---------- Players: one place (slot) each ---------- */
+
+  const makePlayer = slot => ({
+    slot, id: null, x: C.spawnX + 2 - slot * 0.7, y: H - HH - EPS, vx: 0, vy: 0, face: 1,
+    left: false, right: false, up: false, down: false, team: false,
+    active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
+  });
+  const players = PLAYERS.map((_, slot) => makePlayer(slot));
+  const present = () => players.filter(p => p.active);
+  const known = new Map();   // id of a browser -> where it left, so a lost connection costs nothing
+  let anyTeam = false;       // at least two players are close to each other
+
+  // Returns the slot, or -1 if the game is full
+  function join(id) {
+    const old = known.get(id);
+    const p = old && !players[old.slot].active ? players[old.slot] : players.find(q => !q.active);
+    if (!p) return -1;
+    Object.assign(p, makePlayer(p.slot), { id, active: true });
+    if (old) { p.x = old.x; p.y = old.y; }
+    return p.slot;
+  }
+  function leave(slot) {
+    const p = players[slot];
+    known.delete(p.id);
+    known.set(p.id, { slot, x: p.x, y: p.y });
+    if (known.size > REMEMBER) known.delete(known.keys().next().value);
+    Object.assign(p, makePlayer(slot));
+  }
+  function setKeys(slot, bits) {
+    for (const [key, bit] of Object.entries(PROTOCOL.KEYS)) players[slot][key] = (bits & bit) > 0;
+  }
+
+  function updateTeam() {
+    const here = present();
+    for (const p of here) p.team = here.some(q => q !== p && Math.hypot(p.x - q.x, p.y - q.y) <= C.teamRadius);
+    anyTeam = here.some(p => p.team);
+  }
+
+  // Down > up > sideways. Up + sideways walks and climbs without mining the wall.
+  function findTarget(p, h) {
+    const dir = p.down ? [0, 1] : p.up ? [0, -1] : h ? [h, 0] : null;
+    if (!dir) return null;
+    const cx = Math.floor(p.x), cy = Math.floor(p.y);
+    for (let n = 1; n <= S.reach; n++) {
+      const x = cx + dir[0] * n, y = cy + dir[1] * n;
+      if (minable(x, y)) return { x, y, dir };
+      if (solid(x, y)) return null;
+    }
+    return null;
+  }
+
+  function updatePlayer(p, dt) {
+    const h = (p.right ? 1 : 0) - (p.left ? 1 : 0);
+    if (h) p.face = h;
+    const target = p.target = findTarget(p, h);
+
+    // Walking. When digging up or down, slide to the middle of the column.
+    const col = Math.floor(p.x), toCenter = clamp((col + 0.5 - p.x) * 14, -4, 4);
+    const flying = p.up && !p.ground && S.jetpack > 0 && !p.dry;
+    let want = h * (flying ? Math.max(S.moveSpeed, S.jetpack) : S.moveSpeed);
+    if (!h && p.down && Math.floor(p.y + HH + 0.1) < H) want = toCenter;
+    if (!h && p.up && p.bonk) want = toCenter;
+    p.vx += (want - p.vx) * Math.min(1, dt * 18);
+
+    // Jumping and climbing
+    const row = Math.floor(p.y), foot = Math.floor(p.y + HH - 0.05);
+    const ceiling = solid(col, row - 1);
+    const l = Math.floor(p.x - HW - 0.2), r = Math.floor(p.x + HW + 0.2);
+    const wall = solid(l, foot) || solid(r, foot);
+    p.vy = Math.min(C.maxFall, p.vy + C.gravity * dt);
+    if (p.up && p.ground && !ceiling) p.vy = -Math.sqrt(2 * C.gravity * S.jumpHeight);
+    else if (p.up && wall && !p.ground) p.vy = Math.min(p.vy, -S.moveSpeed * C.climbFactor);
+
+    // Jetpack: thrust until the flying speed is reached
+    p.jet = flying;
+    // The tank refills while standing or climbing. Once empty, it has to fill up completely first.
+    if (flying) p.fuel = Math.max(0, p.fuel - dt / S.jetTank);
+    else if (p.ground || wall) p.fuel = Math.min(1, p.fuel + dt / S.jetCharge);
+    if (p.fuel === 0) p.dry = true;
+    if (p.fuel === 1) p.dry = false;
+    if (flying && p.vy > -S.jetpack) p.vy = Math.max(-S.jetpack, p.vy - (C.gravity + 70) * dt);
+
+    if (p.vx) moveX(p, p.vx * dt);
+    moveY(p, p.vy * dt);
+    if (p.y < -C.skyLimit) { p.y = -C.skyLimit; p.vy = Math.max(0, p.vy); }
+
+    // Mining
+    p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // carry the rest over, otherwise the hit rate is off
+    if (target) {
+      p.aim = target.dir;
+      if (p.cool <= 0) strike(p, target);
+    } else if (h) p.aim = [h, 0];
+  }
+
+  // Players do not block each other, but should never hide each other completely.
+  function keepVisible() {
+    const here = present(), min = 0.28;
+    for (let i = 0; i < here.length; i++) for (let j = i + 1; j < here.length; j++) {
+      const a = here[i], b = here[j], d = b.x - a.x;
+      if (Math.abs(d) >= min || Math.abs(b.y - a.y) > 0.5) continue;
+      const dir = Math.abs(d) > 0.01 ? Math.sign(d) : -b.face, push = (min - Math.abs(d)) * 0.4;
+      const before = b.x;
+      moveX(b, dir * push);
+      if (Math.abs(b.x - before) < push * 0.5) moveX(a, -dir * push);
+    }
+  }
+
+  function strike(p, t) {
+    p.cool += 1 / S.hitRate;
+    const power = hitPower();
+    let gain = damage(t.x, t.y, power, p.slot, p.team);
+    if (S.splash > 0) {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (dx || dy) gain += damage(t.x + dx, t.y + dy, power * S.splash, p.slot, p.team);
+      }
+    }
+    strikes.push({ slot: p.slot, i: t.y * W + t.x, dir: t.dir, gain });
+  }
+
+  function moveX(p, dx) {
+    p.x += dx;
+    const c = Math.floor(dx > 0 ? p.x + HW : p.x - HW);
+    const top = Math.floor(p.y - HH + EPS), bot = Math.floor(p.y + HH - EPS);
+    for (let r = top; r <= bot; r++) {
+      if (!solid(c, r)) continue;
+      // Small edge while crossing a gap: just walk over it
+      if (r === bot && p.vy >= 0 && p.y + HH - r < 0.35 && !solid(c, r - 1)) {
+        p.y = r - HH - EPS;
+        continue;
+      }
+      p.x = dx > 0 ? c - HW - EPS : c + 1 + HW + EPS;
+      p.vx = 0;
+      return;
+    }
+  }
+
+  function moveY(p, dy) {
+    p.y += dy;
+    p.ground = false;
+    p.bonk = false;
+    const r = Math.floor(dy > 0 ? p.y + HH : p.y - HH);
+    const a = Math.floor(p.x - HW), b = Math.floor(p.x + HW);
+    for (let c = a; c <= b; c++) {
+      if (!solid(c, r)) continue;
+      if (dy > 0) { p.y = r - HH - EPS; p.ground = true; }
+      else { p.y = r + 1 + HH + EPS; p.bonk = !solid(Math.floor(p.x), r); }
+      p.vy = 0;
+      return;
+    }
+  }
+
+  /* ---------- Drones ---------- */
+
+  const drones = [];
+
+  function syncDrones() {
+    const home = present()[0] || players[0];
+    while (drones.length < S.droneCount) {
+      drones.push({ x: home.x, y: home.y - 2, tx: -1, ty: -1, cool: 0, phase: Math.random() * 6, shot: false, shotX: -1, shotY: -1 });
+    }
+    drones.length = S.droneCount;
+  }
+
+  // droneSense = share of the drones that look for the best block. game.js marks the same ones.
+  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
+
+  /* The topmost block within r that pays most per shot, flight does not count. Equal pay:
+     the highest block goes first. Deeper rock pays more, so without the droneStep limit
+     every seeker would dig a narrow shaft straight down. */
+  function bestDroneTarget(d, taken, r) {
+    const power = hitPower() * S.dronePower;
+    let best = 0, tx = -1, top = H;
+    for (let x = Math.max(0, Math.ceil(d.x - r)); x < W && x <= d.x + r; x++) {
+      const y = colTop[x], dist = Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y);
+      if (y >= H || dist > r || taken.has(x)) continue;
+      if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
+      const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
+      if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
+    }
+    return tx;
+  }
+
+  // Drones that are no seekers take the topmost block of a random nearby column, soft ones first.
+  function pickDroneTarget(d) {
+    const taken = new Set();   // columns other drones are working on
+    for (const o of drones) if (o !== d) taken.add(o.tx);
+    let best = Infinity;
+    d.tx = -1;
+    // With many drones everything in sight may be taken: then seekers look further away
+    if (isSeeker(d)) for (let r = C.droneSight; d.tx < 0 && r < 2 * W; r *= 2) d.tx = bestDroneTarget(d, taken, r);
+    if (d.tx >= 0) { d.ty = colTop[d.tx]; return; }
+    for (let n = 0; n < 14; n++) {
+      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
+      if (colTop[x] >= H || taken.has(x)) continue;
+      const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
+      if (score < best) { best = score; d.tx = x; }
+    }
+    if (d.tx < 0) {   // the nearest column, if possible one that is free
+      for (let x = 0; x < W; x++) {
+        const way = Math.abs(x - d.x) + (taken.has(x) ? W : 0);
+        if (colTop[x] < H && way < best) { best = way; d.tx = x; }
+      }
+    }
+    d.ty = d.tx < 0 ? -1 : colTop[d.tx];
+  }
+
+  function updateDrone(d, dt) {
+    d.phase += dt * 3;
+    d.cool = Math.max(-dt, d.cool - dt);
+    if (won) return;
+    if (d.tx < 0 || !minable(d.tx, d.ty)) pickDroneTarget(d);
+    if (d.tx < 0) return;
+    const gx = d.tx + 0.5, gy = d.ty - 1.6 + Math.sin(d.phase) * 0.12;
+    const dx = gx - d.x, dy = gy - d.y, dist = Math.hypot(dx, dy);
+    const step = Math.min(dist, C.droneRange * S.droneSpeed * dt);
+    if (dist > 1e-6) { d.x += dx / dist * step; d.y += dy / dist * step; }
+    if (dist < 0.5 && d.cool <= 0) {
+      d.cool += 1 / S.droneSpeed;
+      d.shot = true;
+      d.shotX = d.tx;
+      d.shotY = d.ty;
+      damage(d.tx, d.ty, hitPower() * S.dronePower, FROM_DRONES, anyTeam);
+    }
+  }
+
+  /* ---------- Time-lapse ---------- */
+
+  // Player positions, one point every trail.step seconds: x and y of every slot, null = not playing.
+  const trail = { from: 0, step: C.trailStep, points: [] };
+
+  function recordTrail() {
+    if (playTime < trail.from + trail.points.length * trail.step) return;
+    trail.points.push(players.flatMap(p => p.active ? [Math.round(p.x), Math.round(p.y)] : [null, null]));
+    if (trail.points.length < C.trailMax) return;
+    trail.points = trail.points.filter((_, i) => i % 2 === 0);
+    trail.step *= 2;
+  }
+
+  // When each block broke, two bytes per block of the original mountain, as text
+  function packTimes() {
+    const times = Buffer.alloc(totalBlocks * 2);
+    for (let i = 0, k = 0; i < W * H; i++) if (origin[i]) { times.writeUInt16LE(minedAt[i], k); k += 2; }
+    return times.toString('base64');
+  }
+
+  /* ---------- Saving ---------- */
+
+  function save() {
+    const gone = Buffer.alloc(Math.ceil(W * H / 8));
+    for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
+    return { seed: C.seed, size: totalBlocks, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+  }
+
+  function load(d) {
+    for (const u of UPGRADES) level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
+    money = +d.money || 0;
+    playTime = +d.playTime || 0;
+    // If the saved mountain does not fit any more, only money and upgrades survive.
+    const fitsMountain = d.seed === C.seed && d.size === totalBlocks;
+    if (fitsMountain) {
+      const gone = Buffer.from(d.gone, 'base64');
+      for (let i = 0; i < W * H; i++) if (origin[i] && gone[i >> 3] & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
+      for (let x = 0; x < W; x++) settleTop(x);
+      const times = Buffer.from(d.times || '', 'base64');
+      for (let i = 0, k = 0; times.length === totalBlocks * 2 && i < W * H; i++) {
+        if (origin[i]) { minedAt[i] = block[i] ? 0 : times.readUInt16LE(k); k += 2; }
+      }
+    }
+    if (fitsMountain && d.trail && d.trail.step > 0 && Array.isArray(d.trail.points)) Object.assign(trail, d.trail);
+    else trail.from = playTime;
+    const fits = r => Array.isArray(r) && r.length === SOURCES.length && r.every(Number.isFinite);
+    for (const [key, s] of Object.entries(income)) {
+      const old = d.income && d.income[key];
+      if (old && old.step > 0 && old.time >= 0 && fits(old.cur) && Array.isArray(old.rows) && old.rows.every(fits)) {
+        Object.assign(s, { step: old.step, time: old.time, cur: old.cur, rows: old.rows });
+      }
+    }
+    won = minedBlocks === totalBlocks;
+  }
+
+  function reset() {
+    for (const u of UPGRADES) level[u.id] = 0;
+    money = earned = playTime = rate = earnedMark = 0;
+    won = cheat = false;
+    Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
+    Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
+    resetMountain();
+    refreshStats();
+    syncDrones();
+    known.clear();
+    for (const p of players) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active });
+    strikes = [];
+    changes = new Map();
+  }
+
+  /* ---------- One step of the game ---------- */
+
+  function step() {
+    tick++;
+    if (!won) { playTime += STEP; advanceIncome(STEP); recordTrail(); }
+    updateTeam();
+    for (const p of players) if (p.active) updatePlayer(p, STEP);
+    keepVisible();
+    for (const d of drones) updateDrone(d, STEP);
+    if (tick % 12) return;
+    rate += ((earned - earnedMark) / (12 * STEP) - rate) * 0.06;
+    if (rate < 0.05) rate = 0;
+    earnedMark = earned;
+  }
+
+  // Everybody's position plus everything that happened since the last call
+  function snapshot() {
+    const buffer = PROTOCOL.encodeSnapshot({ tick, players: present(), drones, strikes, changes });
+    strikes = [];
+    changes = new Map();
+    for (const d of drones) d.shot = false;
+    return buffer;
+  }
+
+  reset();
+  if (saved) {
+    load(saved);
+    refreshStats();
+    syncDrones();
+  }
+
+  return {
+    join, leave, setKeys, buy, maxAll, reset, step, snapshot, save,
+    setCheat(on) { cheat = on; },
+    count: () => present().length,
+    world: () => PROTOCOL.encodeWorld(Uint8Array.from(block, (_, i) => hurtOf(i))),
+    state: () => ({ money, rate, playTime, level, cheat, won }),
+    income: () => ({ playTime, series: income }),
+    replay: () => ({ times: packTimes(), trail }),
+    get mined() { return minedBlocks; },
+    get drones() { return drones; },
+    get players() { return players; },
+  };
+};

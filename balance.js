@@ -148,12 +148,11 @@ const MODEL = (() => {
     return tr;
   }
 
-  /* ---------- Saved game of this browser ---------- */
+  /* ---------- Saved game of the server ---------- */
 
-  function readSave() {
+  async function readSave() {
     try {
-      const d = JSON.parse(localStorage.getItem('sloprock-save-1') || localStorage.getItem('abtrag-save-1'));
-      if (!d) return null;
+      const d = await (await fetch('save.json')).json();
       const s = fresh();
       for (const u of UPGRADES) s.level[u.id] = Math.max(0, Math.min(u.max, d.level[u.id] | 0));
       s.money = +d.money || 0;
@@ -317,7 +316,7 @@ const MODEL = (() => {
       ['Blöcke/s der Drohnen', `Anzahl × Drohnentempo ÷ (Schläge + ${num(M.DRONE_FLIGHT)}). Die Schläge zählen mit Schaden × Drohnenkraft, die ${num(M.DRONE_FLIGHT)} ist der Flug zum nächsten Block (mit Zielsuche ${num(M.SEEKER_FLIGHT)}).`],
       ['Geld pro Block', `Wert der Schicht (Erz × ${C.oreValue}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
       ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
-      ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zu zweit bleibt ihr immer nah genug für den Team-Bonus.'],
+      ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
       ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie.'],
     ];
     for (const [term, text] of lines) {
@@ -356,9 +355,7 @@ const MODEL = (() => {
     for (const u of UPGRADES) state.level[u.id] = u.max;
     update();
   });
-  $('startSave').addEventListener('click', () => { state = readSave() || state; update(); });
-  $('startSave').disabled = !readSave();
-  if ($('startSave').disabled) $('startSave').title = 'In diesem Browser gibt es noch keinen Spielstand.';
+  $('startSave').addEventListener('click', async () => { state = await readSave() || state; update(); });
   addEventListener('resize', () => showCurves());
 
   buildUpgrades();

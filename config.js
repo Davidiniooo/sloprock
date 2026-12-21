@@ -1,7 +1,8 @@
 'use strict';
 
 /* ------------------------------------------------------------------
-   All tuning values of the game. game.js only holds the logic.
+   All tuning values of the game, used by the server and the browser.
+   server/sim.js holds the rules, game.js the display.
    Texts shown to the players are German, everything else is English.
    Open balance.html to see how a change here affects a whole run.
    ------------------------------------------------------------------ */
@@ -75,16 +76,29 @@ const TOOLS = [
   { name: 'Plasmahacke',  color: '#ffffff' },
 ];
 
-/* Income sources in the chart. The order is the stacking order and the index in game.js.
-   The colours were checked for colour vision deficiencies. */
+/* One entry per place in the game, so this is also the highest number of players.
+   Warm colours only. Eight of them cannot all be told apart by everyone, that is why players
+   also carry their number. chart = darker variant for the income chart. */
+const PLAYERS = [
+  { color: '#ff5a36', chart: '#ea4a2a' },
+  { color: '#ffc21a', chart: '#dda000' },
+  { color: '#d6447f', chart: '#d6447f' },
+  { color: '#8a9a1f', chart: '#8a9a1f' },
+  { color: '#a8431f', chart: '#a8431f' },
+  { color: '#e58a6a', chart: '#e58a6a' },
+  { color: '#8c2f62', chart: '#8c2f62' },
+  { color: '#a87a2c', chart: '#a87a2c' },
+];
+
+/* Income sources in the chart. The order is the stacking order and the index in server/sim.js.
+   Neighbouring colours were checked for colour vision deficiencies. */
 const SOURCES = [
-  { name: 'Spieler 1',  color: '#ea4a2a' },
-  { name: 'Spieler 2',  color: '#dda000' },
+  ...PLAYERS.map((p, i) => ({ name: `Spieler ${i + 1}`, color: p.chart })),
   { name: 'Drohnen',    color: '#0f97a3' },
   { name: 'Team-Bonus', color: '#2f62b8' },
   { name: 'Glücksfund', color: '#a071d6' },
 ];
-const FROM_DRONES = 2, FROM_TEAM = 3, FROM_LUCK = 4;
+const FROM_DRONES = PLAYERS.length, FROM_TEAM = FROM_DRONES + 1, FROM_LUCK = FROM_DRONES + 2;
 
 /* ---------- Number formats ---------- */
 
@@ -157,7 +171,7 @@ const UPGRADES = [
   { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach öffnet E den Shop an jedem Ort.',
     value: l => l,                 show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
     needs: ['valueMult', 10], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
-  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange beide Spieler nah beieinander sind.',
+  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange mindestens zwei Spieler nah beieinander sind.',
     value: l => 0.1 + 0.1 * l,     show: v => '+ ' + pct(v),     max: 9,  cost: 100,  growth: 3.8,
     needs: ['valueMult', 2], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 
