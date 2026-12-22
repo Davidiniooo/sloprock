@@ -217,8 +217,7 @@ function orbitalCells({ W, H }, x, y, angle, width) {
      unlock  like add, but 0 on level 0
    show(value, level) is its text.
    Few levels with a big effect each, and a price that is several times that of the level before: one
-   saves up for something instead of buying all the time. The prices are tuned with the ideal run (model.js):
-   something new about every 15 seconds for one player on the medium mountain, up to its end.
+   saves up for something instead of buying all the time. The editor (key B) shows what the prices lead to.
    Price of the next level = cost * growth^level, rounded to two digits (costAt).
    needs: [id, level] = locked until that other upgrade has this level, ['', 0] = open from the start.
    at: [column, row] in the skill tree, below TREE. A line connects it to the upgrade in needs.
@@ -229,10 +228,10 @@ const TREE = { cols: 8, rows: 7 };
 const UPGRADES = [
   // Mining
   { id: 'hitDamage',  group: 'Abbau', name: 'Schlagkraft',     info: 'Grundschaden pro Schlag, vor dem Werkzeug.',
-    kind: 'add', from: 1, step: 2, show: v => num(v),            max: 10, cost: 10,  growth: 5.6,
+    kind: 'add', from: 1, step: 2, show: v => num(v),            max: 10, cost: 100,  growth: 5,
     needs: ['', 0], at: [3, 2], icon: 'M12 2l2.5 5.7L20.5 6l-2.3 5.8L22 16.5l-6 .2L13.5 22l-3.5-4.6-5.5 2.1L6 13.8 2 9.5l6-.8z' },
   { id: 'toolPower',  group: 'Abbau', name: 'Werkzeug',        info: 'Jede Stufe verdreifacht den Schaden.',
-    kind: 'mul', from: 1, step: 3, show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 120, growth: 7,
+    kind: 'mul', from: 1, step: 3, show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 500, growth: 7,
     needs: ['hitDamage', 1], at: [3, 1], icon: 'M4 20L15 9M6 4.5C13 3.5 20.5 11 19.5 18' },
   { id: 'hitRate',    group: 'Abbau', name: 'Schlagtempo',     info: 'Schläge pro Sekunde.',
     kind: 'mul', from: 2, step: 1.375, show: v => num(v) + ' /s',    max: 5, cost: 50,  growth: 17,
@@ -270,7 +269,7 @@ const UPGRADES = [
 
   // Economy
   { id: 'valueMult',  group: 'Wirtschaft', name: 'Blockwert',  info: 'Multiplikator auf den Wert jedes Blocks.',
-    kind: 'add', from: 1, step: 1, show: v => '× ' + num(v, 2),  max: 10, cost: 80,  growth: 4.6,
+    kind: 'add', from: 1, step: 1, show: v => '× ' + num(v, 2),  max: 10, cost: 300,  growth: 4,
     needs: ['hitDamage', 1], at: [4, 2], icon: 'M6.5 4h11L22 10 12 21 2 10zM2 10h20' },
   { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block das Fünffache bringt.',
     kind: 'add', from: 0, step: 0.1, show: pct,                    max: 3, cost: 4000, growth: 30,

@@ -379,11 +379,18 @@ function createEditor({ send, copy, players }) {
       button('Als Text kopieren', async () => tell(await copy(treeText()) ? 'Skilltree kopiert' : 'Kopieren hat nicht geklappt.')), write), board, bar);
   }
 
-  // The whole tree as text, to hand it on. The last line is what server/config-file.js takes.
+  /* The whole tree as text, to hand it on. The last line holds all values, not only the changed ones:
+     after writing into config.js nothing counts as changed anymore. */
   function treeText() {
     const r = results.draft, time = id => r?.earliest[id]?.[0] ?? Infinity;
-    const { changes } = TUNING.merge(TUNING.live, state.draft), own = Object.entries(changes || {}).filter(([path]) => path.startsWith('UPGRADES.'));
+    const { changes } = TUNING.merge(TUNING.live, state.draft), own = Object.entries(changes).filter(([path]) => path.startsWith('UPGRADES.'));
     const name = id => id ? treeValue(id, 'name') : 'nichts';
+    const all = Object.fromEntries(UPGRADES.map(({ id }) => [id, {}]));
+    for (const f of TUNING.fields.values()) {
+      const [table, id, key, place] = f.path.split('.');
+      if (table !== 'UPGRADES' || (f.type === 'text' && !(f.path in changes))) continue;
+      if (place === undefined) all[id][key] = get(f.path); else (all[id][key] ??= [])[place] = get(f.path);
+    }
     return ['Sloprock, Skilltree',
       `Annahmen: ${state.players} Spieler, Karte ${MAPS.find(m => m.id === state.map).name}, ${state.pace} % Abbauzeit. Idealer Lauf: ${r ? clock(r.time) : '?'}`, '',
       'Frühestens | Upgrade | Braucht | Preise der Stufen',
@@ -393,7 +400,7 @@ function createEditor({ send, copy, players }) {
       }), '',
       `Geändert (config.js -> neu): ${own.length || 'nichts'}`,
       ...own.map(([path, v]) => `${path}: ${JSON.stringify(TUNING.fields.get(path).standard)} -> ${JSON.stringify(v)}`), '',
-      JSON.stringify(Object.fromEntries(own))].join('\n');
+      JSON.stringify(all)].join('\n');
   }
 
   const VIEWS = {
