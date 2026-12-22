@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eef3f6">
+  <title>Sloprock</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="home">
+  <main>
+    <h1>Sloprock</h1>
+    <p>Tragt zusammen einen Berg ab. Bis zu 8 Spieler.</p>
+    <p id="homeNote" role="status" hidden></p>
+
+    <button id="createButton" type="button">Neue Lobby</button>
+    <form id="joinForm">
+      <label for="codeInput">Oder mit einem Code beitreten</label>
+      <input id="codeInput" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go">
+      <button type="submit">Beitreten</button>
+    </form>
+
+    <section id="played" hidden>
+      <h2>Eure letzten Lobbys</h2>
+      <ul id="playedList"></ul>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="home.js"></script>
+</body>
+</html>

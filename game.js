@@ -7,7 +7,7 @@
   const PW = 0.7, PH = 0.9, HH = PH / 2;
   // Seconds the picture lags behind the server, so that late messages do not jerk. Adapts to the connection.
   const DELAY_MIN = 0.025, DELAY_MAX = 0.2, DELAY_SPARE = 0.02;
-  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'], COLOR_KEYS = ['sloprock-color', 'sloprock-color-2'];
+  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', LOBBIES_KEY = 'sloprock-lobbies', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'], COLOR_KEYS = ['sloprock-color', 'sloprock-color-2'];
   const $ = id => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -286,6 +286,14 @@
   keep(tab, ID_KEY, myId);
   wantTwo = stored(browser, TWO_KEY) === '1';
 
+  // The lobby is part of the address: /CODE/. The start page (home.js) shows the ones played last.
+  const LOBBY = location.pathname.split('/')[1];
+  function rememberLobby() {
+    let codes = [];
+    try { codes = JSON.parse(stored(browser, LOBBIES_KEY)) || []; } catch { /* starts anew */ }
+    keep(browser, LOBBIES_KEY, JSON.stringify([LOBBY, ...codes.filter(c => c !== LOBBY)].slice(0, 30)));
+  }
+
   let heard = 0;           // when the server last said something
   let socket = null, build = null, wasOver = null, address = null;
   let replayTimer = 0, replayed = false;
@@ -296,7 +304,7 @@
     return true;
   }
   function connect() {
-    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${LOBBY}/ws`);
     let full = false;
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo, names: NAME_KEYS.map(k => stored(browser, k) || ''), colors: COLOR_KEYS.map(k => Number(stored(browser, k) ?? NaN)) });
@@ -336,6 +344,8 @@
       changeMap(m.map);
       orbital = m.orbital;
       address = m.address;
+      document.body.classList.toggle('public', m.public);
+      rememberLobby();
       queue.length = arrivals.length = 0;
       shift = null;
       delay = DELAY_MIN + DELAY_SPARE;
@@ -1613,7 +1623,7 @@
   }
   function showVote(v) {
     const before = vote;
-    vote = v && { votes: v.votes, end: v.left === null ? null : performance.now() + v.left };
+    vote = v && { votes: v.votes, first: v.first, end: v.left === null ? null : performance.now() + v.left };
     if (vote && !before) {
       voter = 0;
       if (!$('chatForm').hidden) closeChat();
@@ -1627,6 +1637,11 @@
     if (!vote) return;
     const crowd = people.filter(p => p.active || players.includes(p)), missing = crowd.filter(p => !vote.votes[p.slot]);
     if (!two()) voter = 0;
+    // In a new lobby this is where everybody meets
+    setText($('voteTitle'), vote.first ? `Lobby ${LOBBY}` : 'Neues Spiel');
+    setText($('voteInfo'), vote.first ? 'Ladet erst alle ein und stimmt dann ab. Es geht los, sobald alle gewählt haben. Später dazukommen geht auch.' : 'Startet für alle neu. Geld, Upgrades und der jetzige Berg gehen verloren.');
+    $('voteInvite').hidden = $('voteLeave').hidden = !vote.first;
+    $('voteCancel').hidden = vote.first;
     [...$('lobby').children].forEach((li, slot) => {
       const [shape, name, edit, state] = li.children, p = players.findIndex(q => q.slot === slot), map = MAPS.find(m => m.id === vote.votes[slot]);
       li.hidden = !crowd.includes(people[slot]);
@@ -2283,6 +2298,23 @@
       return done;
     }
   }
+  // What others need to join. "localhost" only works on the computer of the server itself.
+  function invitation() {
+    const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    return `${here ? address || location.origin : location.origin}/${LOBBY}`;
+  }
+  for (const b of document.querySelectorAll('.invite')) {
+    const label = b.textContent;
+    let timer = 0;
+    b.addEventListener('click', async () => {
+      if (touch && navigator.share) {   // phones: straight into a messenger
+        try { await navigator.share({ title: 'Sloprock', url: invitation() }); return; } catch (error) { if (error.name === 'AbortError') return; }
+      }
+      setText(b, await copyText(invitation()) ? 'Link kopiert' : 'Kopieren hat nicht geklappt');
+      clearTimeout(timer);
+      timer = setTimeout(() => setText(b, label), 2500);
+    });
+  }
   async function copyNotes() {
     const done = await copyText(noteList.map(n => n.text).filter(Boolean).join('\n\n'));
     setText($('notesState'), done ? 'Text kopiert' : 'Kopieren hat nicht geklappt.');
@@ -2399,9 +2431,8 @@
     $('nameInput2').hidden = $('lookButton2').hidden = !second;
     showName($('nameInput1'), 0);
     showName($('nameInput2'), 1);
-    // The address others need. "localhost" only works on the computer of the server itself.
-    const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-    setText($('address'), here ? address || location.origin : location.origin);
+    setText($('lobbyCode'), LOBBY);
+    setText($('address'), invitation());
     const list = crowd.map(p => p.slot + p.color + nameOf(p.slot)).join();
     if ($('crowd').dataset.list === list) return;
     $('crowd').dataset.list = list;

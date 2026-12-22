@@ -2,6 +2,7 @@
 # Starts the Sloprock server. Installs Node.js first if it is missing (asks for your password).
 #   ./start.sh              then open the address it prints
 #   PORT=9000 ./start.sh    use another port
+#   PUBLIC=1 ./start.sh     on the internet: nobody may write config.js or read the developer notes
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 

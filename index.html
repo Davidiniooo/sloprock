@@ -7,6 +7,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Sloprock</title>
+  <meta property="og:title" content="Sloprock: Komm in die Lobby">
+  <meta property="og:description" content="Tragt zusammen einen Berg ab. Der Link führt direkt ins Spiel.">
   <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis acht Spieler im selben Netzwerk. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -169,14 +171,16 @@
 
     <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
       <header>
-        <h1>Neues Spiel</h1>
+        <h1 id="voteTitle">Neues Spiel</h1>
+        <button id="voteInvite" class="invite" type="button">Einladen</button>
         <button id="voteCancel" type="button">Für alle abbrechen</button>
+        <a id="voteLeave" class="leave" href="/">Verlassen</a>
       </header>
       <ul id="lobby" aria-label="Wer dabei ist"></ul>
       <div id="voteCount" aria-hidden="true"></div>
       <div id="mapChoice" role="group" aria-label="Eure Stimme für die Größe des Bergs"></div>
       <footer>
-        <p>Startet für alle neu. Geld, Upgrades und der jetzige Berg gehen verloren.</p>
+        <p id="voteInfo"></p>
         <span id="voteState" role="status"></span>
         <button id="voteStart" type="button">Nicht länger warten</button>
       </footer>
@@ -215,6 +219,11 @@
       <div>
         <h1>Menü</h1>
         <button class="close" type="button">Weiterspielen <kbd>Esc</kbd></button>
+        <div id="lobbyBox">
+          <div>Lobby <b id="lobbyCode"></b><span id="address"></span></div>
+          <button class="invite" type="button">Einladen</button>
+          <ul id="crowd" aria-label="Wer mitspielt"></ul>
+        </div>
         <div id="names"><label for="nameInput1">Name</label><input id="nameInput1" type="text" autocomplete="off"><input id="nameInput2" type="text" autocomplete="off" aria-label="Name des zweiten Spielers" hidden></div>
         <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
@@ -223,6 +232,7 @@
         <button id="noteButton" class="tapOnly" type="button">Entwicklernotiz</button>
         <button id="fullButton" class="tapOnly" type="button" aria-pressed="false" hidden>Vollbild</button>
         <button id="editorButton" type="button">Balancing-Editor <kbd>B</kbd></button>
+        <a class="leave" href="/">Lobby verlassen</a>
         <ul id="tapHelp" class="tapOnly">
           <li><b>Linker Daumen</b> Ziehen bewegt euch und baut ab. Nach unten gräbt, nach oben springt, klettert und fliegt mit dem Jetpack.</li>
           <li><b>Rechter Daumen</b> Hier liegt der Laserbohrer, sobald ihr ihn habt. Halten brennt, der Stick zielt.</li>
@@ -244,8 +254,6 @@
             <tr><th scope="row">Entwicklernotiz</th><td colspan="2">N</td></tr>
           </tbody>
         </table>
-        <ul id="crowd" aria-label="Wer mitspielt"></ul>
-        <p id="invite">Mitspielen im selben Netzwerk: <b id="address"></b></p>
       </div>
     </section>
 

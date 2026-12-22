@@ -373,7 +373,7 @@ function createEditor({ send, copy, players }) {
     });
 
     const same = () => !Object.keys({ ...TUNING.live, ...state.draft }).some(path => path.startsWith('UPGRADES.') && get(path) !== TUNING.fields.get(path).standard);
-    const write = button('In config.js schreiben', () => submit(true), { title: 'Schreibt alle geänderten Upgrades fest in die Datei auf dem Server. Gilt sofort für alle.' });
+    const write = button('In config.js schreiben', () => submit(true), { id: 'tuneWrite', title: 'Schreibt alle geänderten Upgrades fest in die Datei auf dem Server. Gilt sofort für alle.' });
     outputs.push(() => { write.disabled = same() || !!results.error; });
     page.append(el('div', { id: 'tuneTreeHead' }, el('p', {}, 'Ziehen verschiebt ein Upgrade. Vom Punkt am Symbol auf ein anderes gezogen, schaltet es das andere frei.'),
       button('Als Text kopieren', async () => tell(await copy(treeText()) ? 'Skilltree kopiert' : 'Kopieren hat nicht geklappt.')), write), board, bar);

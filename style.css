@@ -64,7 +64,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #voteStart, #voteCancel {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #voteStart, #voteCancel, .invite, .leave, #home button {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -78,7 +78,7 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover, #replayNew:hover { background: #bccbd5; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover, #replayNew:hover, .leave:hover { background: #bccbd5; }
 #shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
 kbd {
@@ -253,11 +253,18 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 #names input:focus { border-color: var(--ink); }
 #menu table { margin-top: 12px; border-collapse: collapse; }
 #menu th, #menu td { padding: 4px 0; font-weight: 400; text-align: left; }
-#menu tbody th, #invite, #crowd { color: var(--muted); }
+#menu tbody th, #lobbyBox { color: var(--muted); }
 #menu th i { margin-right: 7px; vertical-align: -2px; }
-#crowd { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; padding: 0; list-style: none; }
+#lobbyBox { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding: 12px 14px; border-radius: 6px; background: var(--sky); }
+#lobbyCode { color: var(--ink); font-size: 20px; letter-spacing: .06em; }
+#crowd { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0; list-style: none; }
 #crowd li { display: flex; align-items: center; gap: 7px; }
-#address { color: var(--ink); font-weight: 600; user-select: all; }
+#address { display: block; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.invite, #menu .invite, .leave { padding-right: 14px; text-decoration: none; }
+#menu .leave { min-height: 44px; }
+.invite, #menu .invite { background: var(--ink); color: #fff; }
+.invite:hover, #menu .invite:hover { background: #2a3d4d; }
+.public :is(#notesAll, #tuneWrite) { display: none; }   /* not on the internet, see PUBLIC in server.js */
 
 /* No connection, or the game is full */
 #notice {
@@ -354,7 +361,7 @@ button:disabled { opacity: .45; cursor: default; }
 #aimFire:not(:disabled):hover, #voteStart:hover { background: #2a3d4d; }
 
 /* New game: who is there, and one card per size, the own vote framed */
-#voteCancel { margin-left: auto; }
+#voteCancel, #voteLeave { margin-left: auto; }
 #newGame { overflow-y: auto; }
 #lobby { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
 #lobby li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0 12px; min-width: 170px; padding: 10px 14px 10px 12px; border-radius: 8px; background: var(--sky); font-size: 17px; }
@@ -502,6 +509,30 @@ button:disabled { opacity: .45; cursor: default; }
 #tuneHelp { flex: 1; color: var(--muted); font-size: 15px; }
 #tuneHelp.bad, #tuneState.bad { color: var(--ink); font-weight: 600; }
 
+/* ---------- Start page (home.html) ---------- */
+
+#home { overflow: auto; background: var(--ice); font-size: 17px; }
+#home main { display: grid; gap: 14px; width: min(440px, 100% - 40px); margin: clamp(24px, 16vh, 160px) auto 40px; }
+#home h1 { font-size: 56px; line-height: 1; font-weight: 600; }
+#home h2 { margin-bottom: 10px; font-size: 17px; font-weight: 400; color: var(--muted); }
+#home p, #home label { color: var(--muted); }
+#home button { justify-content: center; min-height: 48px; padding-inline: 20px; }
+#home button:not(:disabled):hover { background: #bccbd5; }
+#home #createButton { margin-top: 14px; background: var(--ink); color: #fff; font-size: 20px; }
+#home #createButton:not(:disabled):hover { background: #2a3d4d; }
+#home #homeNote { padding: 12px 14px; border-radius: 6px; background: var(--sky); color: var(--ink); }
+#joinForm { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 14px; }
+#joinForm label { grid-column: 1 / 3; }
+#codeInput { min-width: 0; padding: 8px 14px; border: 1px solid #9fb1be; border-radius: 4px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 20px; text-transform: uppercase; }
+#codeInput:focus { border-color: var(--ink); }
+#played { margin-top: 26px; }
+#playedList { display: grid; gap: 8px; padding: 0; list-style: none; }
+#playedList a { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-radius: 6px; background: var(--sky); color: var(--ink); text-decoration: none; }
+#playedList a:hover { background: #d0dce4; }
+#playedList b { font-size: 20px; letter-spacing: .06em; }
+#playedList span { grid-column: 1 / 3; color: var(--muted); font-size: 15px; }
+#playedList small { grid-area: 1 / 2; align-self: center; color: var(--muted); font-size: 15px; }
+
 /* Narrow windows */
 @media (max-width: 620px) {
   #mountain { width: 150px; }
@@ -630,7 +661,7 @@ body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
 /* Full screens and menu */
 .touch .screen { gap: 10px; padding: var(--t) var(--r) var(--b) var(--l); }
 .touch .screen h1 { font-size: 22px; }
-.touch :is(.close, #zoom button, #ranges button, #replayAgain, #replayNew, #aimFire, #voteStart, #voteCancel, #notesAll, #notesCopy, #noteSave, #noteList button, #lookDone) { min-height: 40px; padding-inline: 14px; }
+.touch :is(.close, #zoom button, #ranges button, #replayAgain, #replayNew, #aimFire, #voteStart, #voteCancel, .invite, .leave, #notesAll, #notesCopy, #noteSave, #noteList button, #lookDone) { min-height: 40px; padding-inline: 14px; }
 .touch #aimAngle { flex: 1 1 140px; height: 40px; }
 .touch #orbital p.tapOnly, .touch #tapHelp { display: block; }
 #tapHelp { padding: 8px 0 0; list-style: none; color: var(--muted); }
