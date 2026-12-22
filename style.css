@@ -482,3 +482,162 @@ button:disabled { opacity: .45; cursor: default; }
   #incomeBody table { margin-top: 0; width: 100%; font-size: 14px; }
   #incomeBody th, #incomeBody td { padding-block: 3px; }
 }
+
+/* ---------- Fingers instead of keys: phones and tablets (class "touch", see game.js) ---------- */
+
+body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
+.touch .keyOnly, .touch kbd, .touch #mapButton, .touch #notesButton, .touch #dayClock, .touch #speed { display: none; }
+.touch {
+  --l: max(10px, env(safe-area-inset-left));
+  --r: max(10px, env(safe-area-inset-right));
+  --t: max(10px, env(safe-area-inset-top));
+  --b: max(10px, env(safe-area-inset-bottom));
+  position: fixed;   /* no pulling the page around */
+  inset: 0;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+.touch #stage { height: 100dvh; }
+.touch :is(input, textarea, #address, #noteList .text) { -webkit-user-select: text; user-select: text; }
+.touch :is(input:not([type="range"]), textarea, select) { font-size: 16px !important; }   /* below that iPhones zoom in */
+.touch :is(#view, #chart, #pad) { touch-action: none; }
+.touch button.tapOnly { display: flex; }
+
+/* Thumbs */
+.touch #pad { display: block; }
+#stick {
+  position: absolute;
+  left: calc(var(--l) + 66px);
+  top: calc(100% - var(--b) - 74px);
+  width: 112px;
+  height: 112px;
+  margin: -56px;
+  border-radius: 50%;
+  background: rgba(238, 243, 246, .4);
+  box-shadow: inset 0 0 0 2px rgba(22, 36, 47, .3);
+  pointer-events: none;
+}
+#stick i { position: absolute; inset: 31px; border-radius: 50%; background: rgba(22, 36, 47, .4); }
+#stick.held i { background: var(--ink); }
+#pad button {
+  position: absolute;
+  right: calc(var(--r) + 6px);
+  bottom: calc(var(--b) + 16px);
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(238, 243, 246, .8);
+  box-shadow: inset 0 0 0 2px rgba(22, 36, 47, .3);
+  color: var(--ink);
+  touch-action: none;
+}
+#pad #fireButton { right: calc(var(--r) + 74px); bottom: calc(var(--b) + 82px); width: 68px; height: 68px; }
+#pad button.held { background: var(--ink); color: #fff; }
+#pad svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.finale #pad { opacity: 0; pointer-events: none; }
+
+/* Panels: mountain and chat on the left, money and menu on the right, the lower half stays free */
+.touch .hud { top: var(--t); padding: 8px 10px; }
+.touch #mountain { left: var(--l); width: 142px; }
+.touch #progress { font-size: 13px; white-space: nowrap; }
+.touch .row { margin-top: 4px; }
+.touch #intro { position: absolute; top: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 160px)); margin: 0; padding: 8px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); font-size: 14px; }
+.touch #wallet { right: var(--r); gap: 0; max-width: calc(100% - var(--l) - var(--r) - 150px); }
+.touch #money { font-size: 24px; }
+.touch #rate { max-width: 132px; font-size: 12px; line-height: 1.25; white-space: normal; }
+.touch #shopButton { min-height: 44px; padding: 9px 14px; }
+.touch #timer { top: calc(var(--wallet, 70px) + 8px); bottom: auto; right: var(--r); gap: 10px; padding: 0 0 0 12px; }
+.touch #playClock { font-size: 16px; }
+.touch #menuButton { min-height: 40px; padding: 8px 14px; }
+.touch #lag { top: calc(var(--wallet, 70px) + 56px); right: var(--r); bottom: auto; max-width: 240px; font-size: 12px; pointer-events: none; }
+.touch #chat { top: calc(var(--mountain, 110px) + 8px); bottom: auto; left: var(--l); width: min(300px, calc(100% - var(--l) - 150px)); }
+.touch #chat .buttons { order: -1; flex-wrap: wrap; }
+.touch :is(#chatButton, #orbitalButton) { min-height: 40px; padding: 8px 12px; }
+.touch #chatLog { max-height: 130px; font-size: 14px; }
+/* While writing: at the top, where the keyboard cannot cover it */
+.touch #chat.open { top: 0; left: 0; z-index: 3; width: 100%; padding: var(--t) var(--r) 10px var(--l); background: var(--ice); }
+.touch #chat.open #chatForm { order: -1; }
+.touch #chat.open #chatLog { max-height: 26dvh; }
+.touch #notes { top: var(--t); bottom: auto; left: var(--l); width: min(440px, calc(100% - var(--l) - var(--r))); }
+.touch #notes { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+.touch #notes h1 { font-size: 16px; }
+.touch #notes header { gap: 6px; }
+.touch #notes header button { padding-inline: 9px; font-size: 14px; white-space: nowrap; }
+.touch #noteText { min-height: 70px; max-height: 26dvh; }
+
+/* Shop: the whole screen. The tree scrolls, the explanation and the button for buying stay. */
+.touch #shop:not([hidden]) {
+  inset: 0 !important;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: none !important;
+  padding: var(--t) var(--r) var(--b) var(--l);
+  border-radius: 0;
+  overflow: hidden;
+}
+.touch #shopHead b { margin: 0 auto 0 0 !important; font-size: 24px; }
+.touch #shopHead { padding: 0 0 8px; }
+.touch #shopHead button { min-height: 40px; padding: 8px 14px; }
+.touch #treeBox { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; }
+.touch #tree { min-width: calc(var(--cols) * 84px); min-height: 100%; grid-template-rows: repeat(var(--rows), minmax(84px, 1fr)); }
+.touch .node { scroll-margin: 20px; }
+.touch #detail { position: static; flex: none; padding: 10px 0 0; }
+.touch #detail p { min-height: 2.7em; }
+#upBuy { grid-column: 1 / 3; align-items: center; justify-content: center; min-height: 48px; margin-top: 6px; border: 0; border-radius: 4px; background: var(--line); color: var(--muted); font: inherit; font-size: 18px; }
+#upBuy.can { background: var(--ink); color: #fff; }
+#upBuy.can:active { background: #2a3d4d; }
+
+/* Full screens and menu */
+.touch .screen { gap: 10px; padding: var(--t) var(--r) var(--b) var(--l); }
+.touch .screen h1 { font-size: 22px; }
+.touch :is(.close, #zoom button, #ranges button, #replayAgain, #replayNew, #aimFire, #voteStart, #voteCancel, #notesAll, #notesCopy, #noteSave, #noteList button, #lookDone) { min-height: 40px; padding-inline: 14px; }
+.touch #aimAngle { flex: 1 1 140px; height: 40px; }
+.touch #orbital p.tapOnly, .touch #tapHelp { display: block; }
+#tapHelp { padding: 8px 0 0; list-style: none; color: var(--muted); }
+#tapHelp li { margin-top: 6px; }
+#tapHelp b { color: var(--ink); font-weight: 600; }
+.touch #menu { padding: var(--t) var(--r) var(--b) var(--l); }
+.touch #menu > div { width: min(440px, 100%); padding: 18px; }
+.touch #look { max-height: calc(100dvh - 16px); overflow-y: auto; }
+.touch #win h1 { font-size: 32px; }
+.touch #voteCount:empty { display: none; }
+.touch #mapChoice .votes { min-height: 20px; margin-top: 2px; }
+.touch #tuneBody { display: block; overflow-y: auto; }
+.touch #tunePage { overflow: auto hidden; }
+.touch #tuneRun { margin-top: 20px; padding: 0; border: 0; overflow: visible; }
+.touch #editor .lines { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+
+@media (orientation: portrait) and (max-width: 620px) {
+  .touch #shopWay { display: none; }   /* the shop says it, too */
+  .touch :is(#mapScreen, #incomeScreen, #replay) header > :not(h1, .close) { order: 1; }
+  .touch #mapChoice { grid-template-columns: 1fr; gap: 10px; }
+  .touch #mapChoice button { grid-template-columns: 104px 1fr; gap: 0 16px; padding: 8px 14px; font-size: 15px; }
+  .touch #mapChoice svg { grid-row: 1 / 5; align-self: center; max-height: 60px; margin: 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch #intro { top: 0; left: calc(100% + 8px); width: 240px; font-size: 13px; }
+  .touch #shop:not([hidden]) { display: grid; grid-template: auto auto 1fr / 1fr 250px; column-gap: 14px; }
+  .touch :is(#shopHead, #shopFar) { grid-column: 1 / 3; }
+  .touch #treeBox { grid-row: 3; }
+  .touch #detail { grid-row: 3; align-content: start; padding: 0 0 0 14px; border: 0; border-left: 1px solid var(--line); overflow-y: auto; }
+  .touch #incomeBody { flex-direction: row; gap: 18px; }
+  .touch #incomeBody table { display: block; width: auto; max-height: 100%; overflow-y: auto; font-size: 13px; }
+  .touch #lag { top: var(--t); right: auto; left: 50%; max-width: 280px; transform: translateX(-50%); }
+  .touch #layers { font-size: 12px; gap: 2px 12px; }
+  .touch #newGame { gap: 6px; }
+  .touch #mapChoice button { gap: 0; padding: 6px 12px; font-size: 14px; }
+  .touch #mapChoice svg { max-height: 34px; margin-bottom: 2px; }
+  .touch #mapChoice b { font-size: 19px; }
+  .touch #lobby li { padding-block: 3px; }
+  .touch #voteCount { width: 72px; font-size: 44px; }
+}

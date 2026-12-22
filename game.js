@@ -108,13 +108,14 @@
   // Outside the shop the key for buying fires the laser drill
   const KEYTAGS = ['W A S D', '↑ ← ↓ →'];
   const held = [new Set(), new Set()];   // pressed directions per set of keys
+  const stickKeys = new Set(), padKeys = new Set();   // the same from the fingers, see "Touch"
   const sentKeys = [0, 0];
 
   // Alone, both sets of keys move the same player
   const playerOf = set => players[two() ? set : 0];
 
   function sendKeys() {
-    const bits = held.map(set => [...set].reduce((sum, k) => sum | PROTOCOL.KEYS[k], 0));
+    const bits = [[...held[0], ...stickKeys, ...padKeys], [...held[1]]].map(set => set.reduce((sum, k) => sum | PROTOCOL.KEYS[k], 0));
     const wanted = two() ? bits : [bits[0] | bits[1], 0];
     wanted.forEach((k, p) => {
       if (sentKeys[p] === k || !send({ t: 'keys', p, k })) return;
@@ -123,6 +124,7 @@
   }
   function releaseKeys(who) {
     held.forEach((set, i) => { if (!who || playerOf(i) === who) set.clear(); });
+    if (!who || playerOf(0) === who) dropPad();
     sendKeys();
   }
   addEventListener('keydown', e => {
@@ -130,6 +132,7 @@
     KEYMAPS.forEach((keys, i) => {
       const k = keys[e.code], p = playerOf(i);
       if (!k) return;
+      setTouch(false);
       if (isOpen('orbital')) {   // the keys aim now
         if (k === 'buy' && e.target.tagName === 'BUTTON') return;
         if (k !== 'buy') aim.keys.add(k);
@@ -158,6 +161,125 @@
   });
   addEventListener('blur', () => { aim.keys.clear(); releaseKeys(); });
 
+  /* ---------- Touch: a stick for the left thumb, buttons for the right one ----------
+
+     The layout for fingers (class "touch" on the body) comes on phones and tablets, and anywhere else
+     with the first touch. The keys for walking switch it off again. */
+
+  let touch = false;
+  const STICK = 46, STICK_DEAD = 12;     // px: how far the knob moves, and from where on it counts
+  const stick = { id: null, x: 0, y: 0 };
+
+  function setTouch(on) {
+    if (touch === on) return;
+    touch = on;
+    document.body.classList.toggle('touch', on);
+    chatInput.placeholder = on ? 'Nachricht an alle' : 'Nachricht an alle, Enter sendet';
+    releaseKeys();
+    updatePanel();
+  }
+  addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') setTouch(true);
+    if (touch && !$('chatForm').hidden && !$('chat').contains(e.target)) closeChat();   // there is no Esc
+  }, true);
+
+  // Diagonal only upwards, for jumping and flying to the side. Downwards one digs either straight or sideways.
+  function stickTo(dx, dy) {
+    const steep = Math.atan2(Math.abs(dy), Math.abs(dx)) * 180 / Math.PI, on = Math.hypot(dx, dy) >= STICK_DEAD, before = [...stickKeys].join();
+    stickKeys.clear();
+    if (on && steep < (dy < 0 ? 62 : 48)) stickKeys.add(dx < 0 ? 'left' : 'right');
+    if (on && steep >= (dy < 0 ? 28 : 48)) stickKeys.add(dy < 0 ? 'up' : 'down');
+    if (stickKeys.size) playerOf(0).moved = true;
+    if ([...stickKeys].join() !== before) sendKeys();
+    $('stick').firstElementChild.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+  // The stick appears where the finger lands and follows when the finger leaves it, so that turning back is quick
+  function dragStick(e) {
+    if (e.pointerId !== stick.id) return;
+    const dx = e.clientX - stick.x, dy = e.clientY - stick.y, far = Math.max(1, Math.hypot(dx, dy) / STICK);
+    stick.x += dx - dx / far;
+    stick.y += dy - dy / far;
+    $('stick').style.left = `${stick.x}px`;
+    $('stick').style.top = `${stick.y}px`;
+    stickTo(dx / far, dy / far);
+  }
+  function dropStick() {
+    stick.id = null;
+    $('stick').classList.remove('held');
+    $('stick').style.left = $('stick').style.top = '';
+    stickTo(0, 0);
+  }
+  function dropPad() {
+    if (stick.id !== null) dropStick();
+    padKeys.clear();
+    for (const id of ['jumpButton', 'fireButton']) $(id).classList.remove('held');
+  }
+  function buildPad() {
+    const view = $('view');
+    view.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' || !touch || stick.id !== null || Object.keys(WINDOWS).some(isOpen) || e.clientX > innerWidth * 0.6) return;
+      Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY });
+      view.setPointerCapture(e.pointerId);
+      $('stick').classList.add('held');
+      dragStick(e);
+    }, true);
+    view.addEventListener('pointermove', dragStick);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) view.addEventListener(type, e => { if (e.pointerId === stick.id) dropStick(); });
+
+    for (const [id, key, upgrade] of [['jumpButton', 'up', 'jumpHeight'], ['fireButton', 'fire', 'laser']]) {
+      const el = $(id);
+      svg('path', { d: UPGRADES.find(u => u.id === upgrade).icon }, svg('svg', { viewBox: '0 0 24 24' }, el));
+      const set = on => {
+        el.classList.toggle('held', on);
+        if (on) { padKeys.add(key); playerOf(0).moved = true; } else padKeys.delete(key);
+        sendKeys();
+      };
+      el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(true); });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, () => { if (padKeys.has(key)) set(false); });
+    }
+    // Browsers make clicks only for the first finger. While that one is on the stick, others press buttons, too.
+    let pressed = null, clicked = null;
+    addEventListener('pointerdown', e => {
+      if (e.pointerType === 'touch' && !e.isPrimary) pressed = { id: e.pointerId, el: e.target.closest('button:not(#pad *, #upBuy)') };
+    }, true);
+    addEventListener('pointerup', e => {
+      if (e.pointerId !== pressed?.id) return;
+      const { el } = pressed;
+      pressed = null;
+      if (!el?.contains(document.elementFromPoint(e.clientX, e.clientY))) return;
+      clicked = { el, at: performance.now() };
+      el.click();
+    }, true);
+    addEventListener('click', e => {   // in case a browser does make one
+      if (e.isTrusted && clicked?.el.contains(e.target) && performance.now() - clicked.at < 500) { e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+    // Holding a finger down must not open the menu of the browser
+    addEventListener('contextmenu', e => { if (touch && !['INPUT', 'TEXTAREA'].includes(e.target.tagName) && e.target.id !== 'address') e.preventDefault(); });
+
+    // The panels below start where the ones in the corners end
+    const measure = new ResizeObserver(() => {
+      const { offsetTop: top, offsetHeight: high } = $('mountain'), intro = $('intro');   // the first hint hangs below the panel
+      $('stage').style.setProperty('--mountain', `${top + Math.max(high, intro.offsetTop + intro.offsetHeight)}px`);
+      $('stage').style.setProperty('--wallet', `${$('wallet').offsetTop + $('wallet').offsetHeight}px`);
+    });
+    measure.observe($('mountain'));
+    measure.observe($('intro'));
+    measure.observe($('wallet'));
+
+    // Phones show a lot of browser around the game. iPhones cannot do this, there the button stays away.
+    const page = document.documentElement;
+    $('fullButton').hidden = !document.fullscreenEnabled;
+    $('fullButton').addEventListener('click', () => {
+      (document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen({ navigationUI: 'hide' })).catch(() => { /* not allowed here */ });
+      showWindow(null);
+    });
+    document.addEventListener('fullscreenchange', () => {
+      setText($('fullButton'), document.fullscreenElement ? 'Vollbild beenden' : 'Vollbild');
+      $('fullButton').setAttribute('aria-pressed', String(!!document.fullscreenElement));
+    });
+    $('noteButton').addEventListener('click', () => showWindow('notes'));
+  }
+
   /* ---------- Connection ---------- */
 
   // Kept while the tab is open: after a lost connection one goes on at the same place
@@ -168,6 +290,7 @@
   keep(tab, ID_KEY, myId);
   wantTwo = stored(browser, TWO_KEY) === '1';
 
+  let heard = 0;           // when the server last said something
   let socket = null, build = null, wasOver = null, address = null;
   let replayTimer = 0, replayed = false;
 
@@ -182,6 +305,7 @@
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo, names: NAME_KEYS.map(k => stored(browser, k) || ''), colors: COLOR_KEYS.map(k => Number(stored(browser, k) ?? NaN)) });
     ws.onmessage = e => {
+      heard = performance.now();
       if (typeof e.data !== 'string') { receive(e.data); return; }
       const m = JSON.parse(e.data);
       if (m.t === 'full') { full = true; showNotice(`Das Spiel ist voll (${m.max} Spieler). Sobald ein Platz frei wird, geht es los.`); }
@@ -192,6 +316,18 @@
       setTimeout(connect, 1500);
     };
   }
+  // Phones stop pages in the background. The connection is often dead afterwards without anybody noticing.
+  document.addEventListener('visibilitychange', () => {
+    releaseKeys();
+    if (document.hidden) return;
+    const back = performance.now(), ws = socket;
+    setTimeout(() => {
+      if (document.hidden || heard > back || ws !== socket || ws.readyState !== WebSocket.OPEN) return;
+      ws.onclose = ws.onmessage = null;
+      ws.close();
+      connect();
+    }, 2500);
+  });
   function showNotice(text) {
     $('notice').hidden = !text;
     setText($('notice'), text || '');
@@ -602,11 +738,12 @@
   }
   new ResizeObserver(resize).observe(canvas);
 
-  const floorCam = (y, s) => Math.min(y, H + 4 - vh / s / 2);   // do not look below the ground
+  // Do not look below the ground. For fingers there is more of it in high windows, the thumbs cover that part.
+  const floorCam = (y, s) => Math.min(y, H + (touch ? clamp(vh / s * 0.27, 4, 9) : 4) - vh / s / 2);
 
   function updateCamera(dt) {
     const [a, b] = players;
-    const sMax = clamp(Math.min(vh / 20, vw / 26), 12 * dpr, 44 * dpr), sMin = sMax * 0.6;
+    const sMax = clamp(touch ? Math.min(vh / 14, vw / 18) : Math.min(vh / 20, vw / 26), 12 * dpr, 44 * dpr), sMin = sMax * 0.6;
     const ease = cam.ready ? 1 - Math.exp(-dt * 7) : 1;
     const slow = cam.ready ? 1 - Math.exp(-dt * 3.5) : 1;
     let mx = a.x, my = a.y, want = sMax;
@@ -819,7 +956,7 @@
     ctx.fillStyle = INK;
     ctx.font = font(0.62);
     ctx.fillText('Shop', x, oy + (H - 3) * s);
-    if (players.some(atShop) && $('shop').hidden) {
+    if (players.some(atShop) && $('shop').hidden && !touch) {
       ctx.beginPath();
       ctx.roundRect(x - s * 0.42, oy + (H - 4.65) * s, s * 0.84, s * 0.84, s * 0.14);
       ctx.fill();
@@ -832,7 +969,7 @@
   function drawPlayer(p, ox, oy, s) {
     const x = ox + p.x * s, y = oy + p.y * s;
     // Above the head: at first the keys, later the number of everybody who sits elsewhere
-    const mine = players.indexOf(p), tag = mine < 0 ? names[p.slot] || String(p.slot + 1) : p.moved ? '' : KEYTAGS[mine];
+    const mine = players.indexOf(p), tag = mine < 0 ? names[p.slot] || String(p.slot + 1) : p.moved || touch ? '' : KEYTAGS[mine];
     if (tag) {
       ctx.fillStyle = INK;
       ctx.textAlign = 'center';
@@ -1092,13 +1229,26 @@
     const delta = e.deltaY * (e.deltaMode ? 33 : 1);
     zoomMap(Math.exp(-clamp(delta, -300, 300) * 0.002), e.offsetX * dpr, e.offsetY * dpr);
   }, { passive: false });
-  bigMap.addEventListener('pointerdown', e => bigMap.setPointerCapture(e.pointerId));
-  bigMap.addEventListener('pointermove', e => {
-    if (!bigMap.hasPointerCapture(e.pointerId)) return;
-    const { s } = mapScale();
-    mapView.x -= e.movementX * dpr / s;
-    mapView.y -= e.movementY * dpr / s;
+  // Dragging moves the map, two fingers also zoom it
+  const grips = new Map();   // pointer -> where it is
+  function gripsAt() {
+    const all = [...grips.values()], x = all.reduce((a, p) => a + p.x, 0) / all.length, y = all.reduce((a, p) => a + p.y, 0) / all.length;
+    return { x, y, wide: all.length > 1 ? Math.max(20, Math.hypot(all[0].x - all[1].x, all[0].y - all[1].y)) : 0 };
+  }
+  bigMap.addEventListener('pointerdown', e => {
+    bigMap.setPointerCapture(e.pointerId);
+    if (grips.size < 2) grips.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
   });
+  bigMap.addEventListener('pointermove', e => {
+    if (!grips.has(e.pointerId)) return;
+    const from = gripsAt();
+    grips.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    const to = gripsAt(), { s } = mapScale();
+    mapView.x -= (to.x - from.x) * dpr / s;
+    mapView.y -= (to.y - from.y) * dpr / s;
+    if (to.wide) zoomMap(to.wide / from.wide, to.x * dpr, to.y * dpr);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) bigMap.addEventListener(type, e => grips.delete(e.pointerId));
   for (const [id, factor] of [['zoomIn', 1.6], ['zoomOut', 1 / 1.6], ['zoomAll', 0]]) {
     $(id).addEventListener('click', e => {
       zoomMap(factor);
@@ -1499,7 +1649,7 @@
       row.replaceChildren(...list.map(slot => figure(people[slot].color)), list.length ? `${list.length} ${list.length === 1 ? 'Stimme' : 'Stimmen'}` : '');
     });
     const tie = most > 0 && counts.filter(n => n === most).length > 1;
-    const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? 'Klickt auf eine Karte, um abzustimmen.'
+    const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? `${touch ? 'Tippt' : 'Klickt'} auf eine Karte, um abzustimmen.`
       : `Noch ${missing.length} ${missing.length === 1 ? 'Stimme fehlt' : 'Stimmen fehlen'}.`;
     const count = $('voteCount'), seconds = vote.end === null ? '' : String(Math.max(1, Math.ceil((vote.end - performance.now()) / 1000)));
     if (count.textContent !== seconds) {
@@ -1640,6 +1790,7 @@
     tip.style.left = (x + tip.offsetWidth + 18 > w ? x - tip.offsetWidth - 14 : x + 14) + 'px';
   }
 
+  chart.addEventListener('pointerdown', e => { hoverX = e.offsetX; drawIncome(); });
   chart.addEventListener('pointermove', e => { hoverX = e.offsetX; drawIncome(); });
   chart.addEventListener('pointerleave', () => { hoverX = null; drawIncome(); });
   for (const b of document.querySelectorAll('#ranges button')) {
@@ -1688,11 +1839,11 @@
       svg('path', { d: u.icon }, svg('svg', { viewBox: '0 0 24 24' }, tile));
       name.textContent = u.name;
       const show = () => { if (shown !== u) { shown = u; updatePanel(); } };
-      el.addEventListener('pointerenter', show);
+      el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(); });
       el.addEventListener('focus', show);
       el.addEventListener('click', e => {
         shown = u;
-        buy(u);
+        if (!touch) buy(u);   // a finger cannot look first, so there is a button for buying
         updatePanel();
         if (e.detail) el.blur();
       });
@@ -1744,16 +1895,31 @@
     const u = shown, l = level[u.id], max = l >= u.max, now = u.show(valueOf(u, l), l);
     setText($('upName'), u.name);
     setText($('upLevel'), `Stufe ${l} von ${u.max}`);
-    setText($('upInfo'), u.info);
+    setText($('upInfo'), touch && u.tap ? u.info.replace(/^[^:(]*(\([^)]*\))?: /, `${u.tap}: `) : u.info);
     setText($('upValue'), max ? now : now + ' → ' + u.show(valueOf(u, l + 1), l + 1));
     const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
     setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
     setText($('upKey'), buyer === players[1] ? 'Enter' : 'Leertaste');
     $('upKey').hidden = !here || max || !unlocked(u) || !canAfford(costOf(u));
+    $('upBuy').hidden = max;
+    $('upBuy').classList.toggle('can', here && canBuy());
+    $('upBuy').setAttribute('aria-disabled', String(!here || !canBuy()));
     $('shopFar').hidden = here;
     if (!here) setText($('shopFar'), `Zu weit weg zum Kaufen. Zum Stand: ${wayToShop(buyer)} Blöcke`);
     return any;
   }
+  // Holding the button keeps buying, like holding the key
+  const canBuy = () => unlocked(shown) && level[shown.id] < shown.max && canAfford(costOf(shown));
+  let buying = 0;
+  const stopBuying = () => { clearTimeout(buying); buying = 0; };
+  function keepBuying(wait) {
+    if (!isOpen('shop') || !canBuy()) { stopBuying(); return; }
+    buy(shown);
+    buying = canShop(buyer) ? setTimeout(keepBuying, wait, 110) : 0;
+  }
+  $('upBuy').addEventListener('pointerdown', () => { stopBuying(); keepBuying(450); });
+  $('upBuy').addEventListener('click', e => { if (e.detail) $('upBuy').blur(); else buy(shown); });
+  for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, stopBuying);
   $('maxAll').addEventListener('click', e => {
     send({ t: 'maxAll' });
     if (e.detail) $('maxAll').blur();
@@ -1767,7 +1933,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: 'incomeButton', menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1780,7 +1946,10 @@
     if (['menu', 'orbital', 'newGame'].includes(id)) releaseKeys();
     if (id === 'editor') { releaseKeys(); if (!editorOpen) editor.opened(); } else if (editorOpen) editor.closed();
     editorOpen = id === 'editor';
-    if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
+    if (id === 'shop') {
+      releaseKeys(buyer);   // the keys belong to the skill tree now
+      if (touch) nodes.find(n => n.u === shown).el.scrollIntoView({ block: 'center', inline: 'center' });   // it may be larger than the screen
+    }
     if (id === 'incomeScreen') send({ t: 'income' });
     if (id === 'notesScreen') openNotes();
     if (id === 'notes') { releaseKeys(); setText($('noteState'), ''); $('noteText').focus(); }
@@ -1800,8 +1969,9 @@
     const half = players[1].active, i = players.indexOf(buyer);
     $('shop').classList.toggle('half', half);
     $('shop').classList.toggle('left', half && i === cam.left);
-    $('shopWho').hidden = $('shopColor').hidden = $('shopMoney').hidden = $('shopClose').hidden = !half;
-    $('shopHead').hidden = !half && !cheat;
+    $('shopWho').hidden = $('shopColor').hidden = !half;
+    $('shopMoney').hidden = $('shopClose').hidden = !half && !touch;
+    $('shopHead').hidden = !half && !cheat && !touch;
     $('maxAll').hidden = !cheat;
     $('maxAll').disabled = UPGRADES.every(u => level[u.id] >= u.max);
     $('shopColor').style.background = buyer.color;
@@ -1818,7 +1988,7 @@
     });
   }
   for (const b of document.querySelectorAll('.close')) b.addEventListener('click', () => showWindow(null));
-  $('map').addEventListener('click', () => toggleWindow('mapScreen'));
+  $('mountain').addEventListener('click', e => { if (e.target === $('map') || (touch && !e.target.closest('button'))) toggleWindow('mapScreen'); });
   $('view').addEventListener('pointerdown', () => showWindow(null));
 
   addEventListener('keydown', e => {
@@ -1961,6 +2131,7 @@
     const at = anchor.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = look;
     look.style.left = `${clamp(at.left, 8, Math.max(8, innerWidth - w - 8))}px`;
     look.style.top = `${at.bottom + 6 + h < innerHeight ? at.bottom + 6 : Math.max(8, at.top - 6 - h)}px`;
+    if (touch) return;   // the keyboard would cover the colours
     lookInput.focus();
     lookInput.select();
   }
@@ -2203,6 +2374,7 @@
     $('intro').hidden = minedBlocks >= 8;
     $('orbitalButton').hidden = !S.orbital;
     $('orbitalButton').classList.toggle('can', orbitalReady());
+    $('fireButton').hidden = !S.laser;
     setText($('orbitalState'), orbital ? 'feuert' : orbitalWait > 0 ? `${Math.ceil(orbitalWait)} s` : 'bereit');
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
@@ -2219,6 +2391,7 @@
     setText($('twoButton'), second ? 'Zweiten Spieler hier entfernen' : 'Zu zweit an diesem Gerät spielen');
     $('twoButton').setAttribute('aria-pressed', String(second));
     $('twoButton').disabled = full && !second;
+    $('twoButton').hidden = touch && !second;   // there is room for one pair of thumbs
     setText($('nameOne'), nameOf(players[0].slot));
     setText($('nameTwo'), second ? nameOf(players[1].slot) : 'auch');
     $('colorOne').style.background = players[0].color;
@@ -2297,14 +2470,17 @@
   buildTree();
   buildLayerLegend();
   buildIncomeTable();
+  buildPad();
   resize();
   updatePanel();
+  setTouch(matchMedia('(hover: none) and (pointer: coarse)').matches);
   connect();
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // For the console: a look at what this browser knows. Changing anything here changes nothing on the server.
   window.GAME = {
     people, drones, level, stats: S, cam, mapView, aim, send, replay: requestReplay, finale: startFinale,
+    get touch() { return touch; },
     get block() { return block; },
     get hurt() { return hurt; },
     get orbital() { return orbital; },

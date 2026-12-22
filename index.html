@@ -2,7 +2,10 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#d9e3ea">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Sloprock</title>
   <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis acht Spieler im selben Netzwerk. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
   <link rel="stylesheet" href="style.css">
@@ -10,6 +13,12 @@
 <body>
   <main id="stage">
     <canvas id="view" aria-label="Spielfeld"></canvas>
+    <div id="pad">
+      <div id="stick" aria-hidden="true"><i></i></div>
+      <button id="fireButton" type="button" aria-label="Laserbohrer, halten" hidden></button>
+      <button id="jumpButton" type="button" aria-label="Springen, klettern und fliegen, halten"></button>
+    </div>
+
     <div id="win" hidden>
       <h1>Der Berg ist weg.</h1>
       <p id="winText"></p>
@@ -37,7 +46,7 @@
 
     <div id="chat">
       <ul id="chatLog" role="log" aria-label="Chat"></ul>
-      <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
+      <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" enterkeyhint="send" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
       <div class="buttons">
         <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
         <button id="notesButton" type="button" aria-expanded="false" aria-controls="notes">Notiz <kbd>N</kbd></button>
@@ -64,11 +73,12 @@
         <button id="shopClose" class="close" type="button">Schließen <kbd id="shopExit"></kbd></button>
       </header>
       <p id="shopFar" role="status" hidden></p>
-      <div id="tree"></div>
+      <div id="treeBox"><div id="tree"></div></div>
       <div id="detail">
         <b id="upName"></b><span id="upLevel"></span>
         <p id="upInfo"></p>
         <span id="upValue"></span><span><span id="upCost"></span> <kbd id="upKey"></kbd></span>
+        <button id="upBuy" class="tapOnly" type="button">Kaufen</button>
       </div>
     </section>
 
@@ -101,7 +111,7 @@
         </div>
         <button class="close" type="button">Schließen <kbd>M</kbd></button>
       </header>
-      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad zoomt, Ziehen verschiebt."></canvas></div>
+      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad oder zwei Finger zoomen, Ziehen verschiebt."></canvas></div>
       <ul id="layers"></ul>
     </section>
 
@@ -154,7 +164,8 @@
         <span id="aimHits"></span>
         <button id="aimFire" type="button">Feuern <kbd>Leertaste</kbd></button>
       </footer>
-      <p>Klicken oder A und D setzen das Ziel, Mausrad oder W und S drehen den Strahl.</p>
+      <p class="keyOnly">Klicken oder A und D setzen das Ziel, Mausrad oder W und S drehen den Strahl.</p>
+      <p class="tapOnly">Tippt auf die Karte, um zu zielen. Der Regler dreht den Strahl.</p>
     </section>
 
     <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
@@ -212,8 +223,16 @@
         <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
         <button id="newGameButton" type="button">Neues Spiel</button>
+        <button id="incomeButton" class="tapOnly" type="button" aria-expanded="false" aria-controls="incomeScreen">Einnahmen</button>
+        <button id="noteButton" class="tapOnly" type="button">Entwicklernotiz</button>
+        <button id="fullButton" class="tapOnly" type="button" aria-pressed="false" hidden>Vollbild</button>
         <button id="editorButton" type="button">Balancing-Editor <kbd>B</kbd></button>
-        <table>
+        <ul id="tapHelp" class="tapOnly">
+          <li><b>Linker Daumen</b> Ziehen bewegt euch und baut ab. Nach unten gräbt, nach oben springt.</li>
+          <li><b>Rechter Daumen</b> Pfeil halten springt, klettert und fliegt mit dem Jetpack. Darüber liegt der Laserbohrer.</li>
+          <li><b>Karte</b> Tippt auf den kleinen Berg. Zwei Finger zoomen.</li>
+        </ul>
+        <table class="keyOnly">
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
