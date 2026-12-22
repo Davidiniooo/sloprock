@@ -1492,10 +1492,9 @@
     const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? 'Klickt auf eine Karte, um abzustimmen.'
       : `Noch ${missing.length} ${missing.length === 1 ? 'Stimme fehlt' : 'Stimmen fehlen'}.`;
     const count = $('voteCount'), seconds = vote.end === null ? '' : String(Math.max(1, Math.ceil((vote.end - performance.now()) / 1000)));
-    count.hidden = !seconds;
     if (count.textContent !== seconds) {
       count.textContent = seconds;
-      if (seconds && !calmMotion.matches) count.animate([{ transform: 'translate(-50%, -50%) scale(1.18)' }, { transform: 'translate(-50%, -50%)' }], { duration: 350, easing: 'ease-out' });
+      if (seconds && !calmMotion.matches) count.animate([{ transform: 'scale(1.18)' }, { transform: 'none' }], { duration: 350, easing: 'ease-out' });
     }
     setText($('voteState'), vote.end === null ? waiting : `Es geht los in ${seconds}${tie ? '. Gleichstand, das Los entscheidet' : ''}`);
     $('voteState').classList.toggle('soon', vote.end !== null);
