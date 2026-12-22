@@ -1,5 +1,5 @@
 /* Rule: everything is cool and pale. Warm colours belong to the players only.
-   Wanted exceptions: the red dot of seeker drones (game.js) and --pick in the shop. */
+   Wanted exceptions: the red dot of seeker drones (game.js) and --pick in both skill trees. */
 :root {
   color-scheme: light;
   --ice: #eef3f6;
@@ -28,12 +28,18 @@ body {
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #win {
   position: absolute;
-  top: 18%;
+  top: 42%;
   left: 0;
   right: 0;
   text-align: center;
   pointer-events: none;
 }
+#win:not([hidden]) { animation: appear 1.6s ease-out; }
+#win.late:not([hidden]) { animation-delay: 6.8s; animation-fill-mode: backwards; }   /* after the last animation, see drawFinale */
+.finale .hud, .finale #chat { opacity: 0; pointer-events: none; }
+.hud, #chat { transition: opacity .6s; }
+@keyframes appear { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { #win:not([hidden]) { animation: none; } }
 #win h1 { font-size: 44px; font-weight: 600; }
 #win p { color: var(--muted); font-size: 17px; }
 
@@ -58,7 +64,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #voteStart, #voteCancel, .invite, .leave, #home button {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -72,10 +78,9 @@ body {
   cursor: pointer;
 }
 #mapButton { padding: 4px; background: none; }
-#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover { background: #bccbd5; }
+#shopButton:hover, #mapButton:hover, .close:hover, #ranges button:hover, #zoom button:hover, #maxAll:hover, #menuButton:hover, #menu button:hover, #win button:hover, #replayAgain:hover, #chatButton:hover, #notesButton:hover, #noteSave:hover, #notesAll:hover, #notesCopy:hover, #noteList button:hover, #replayNew:hover, .leave:hover { background: #bccbd5; }
 #shopButton.can { background: var(--ink); color: #fff; }   /* something is affordable */
 #shopButton.can:hover { background: #2a3d4d; }
-#shopButton[aria-disabled="true"] { cursor: default; }
 kbd {
   min-width: 22px;
   padding: 1px 5px;
@@ -108,6 +113,9 @@ kbd {
 #shopClose { margin-left: 6px; padding: 5px 7px 5px 12px; font-size: 15px; }
 #shopHead:has(#maxAll[hidden]) b { margin-left: auto; }
 
+#shopFar { margin: 0 0 8px; padding: 9px 12px; border-radius: 4px; background: var(--line); font-size: 16px; }
+#shopFar.nudge { background: var(--ink); color: #fff; }
+
 /* Skill tree: a grid of nodes, the lines run behind them from tile to tile */
 #tree {
   --tile: 44px;
@@ -117,7 +125,7 @@ kbd {
   grid-template: repeat(var(--rows), clamp(82px, 13vh, 116px)) / repeat(var(--cols), 1fr);
 }
 .links { position: absolute; inset: 0; width: 100%; height: 100%; transform: translateY(calc(var(--text) / -2)); }
-.links line { stroke: var(--line); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.links path { fill: none; stroke: var(--line); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .links .open { stroke: var(--muted); }
 
 .node {
@@ -160,6 +168,7 @@ kbd {
 .node.can .tile::after { background: linear-gradient(to right, #6fe0e4 calc(var(--level, 0) * 100%), rgba(255, 255, 255, .22) 0); }
 .node.can .cost { color: var(--ink); font-weight: 600; }
 .node.can:active .tile { transform: translateY(1px); }
+.node.ready .cost { color: var(--ink); font-weight: 600; }   /* affordable, but too far from the stand */
 .node.max .tile { background: #a9e3e7; color: var(--ink); }
 .node.locked .tile { background: var(--ice); box-shadow: inset 0 0 0 2px var(--line); color: #9fb1be; }
 .node.locked .tile::after { display: none; }
@@ -192,23 +201,70 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .person { display: inline-block; flex: none; width: 11px; height: 13px; border-radius: 3px; }   /* colour: PLAYERS in config.js */
 #timer { top: auto; bottom: 12px; right: 12px; display: flex; align-items: center; gap: 14px; padding: 7px 8px 7px 12px; }
 #playClock { font-size: 18px; line-height: 1.1; }
-#dayClock { color: var(--muted); font-size: 13px; }
+#dayClock, #speed { color: var(--muted); font-size: 13px; }
 #menuButton { font-size: 15px; padding: 7px 9px 7px 12px; }
 
+/* Why it stutters, above the time */
+#lag { top: auto; bottom: 88px; right: 12px; display: grid; gap: 2px; max-width: min(420px, calc(100% - 24px)); background: var(--ink); color: #fff; }
+#lag b { font-weight: 600; }
+#lagText { color: #c9d6df; white-space: pre-line; }
+
+/* Bottom left: chat. Closed it only shows new messages. */
+#chat { position: absolute; left: 12px; bottom: 12px; display: grid; justify-items: start; gap: 8px; width: min(340px, calc(50% - 24px)); pointer-events: none; }
+#chat .buttons { display: flex; gap: 6px; }
+#chatButton, #notesButton, #orbitalButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
+#chat.open .buttons { display: none; }
+#chatLog { display: grid; gap: 4px; width: 100%; max-height: 240px; padding: 0; overflow: hidden; list-style: none; font-size: 15px; }
+#chatLog li { justify-self: start; max-width: 100%; padding: 5px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); overflow-wrap: anywhere; }
+#chatLog i { margin-right: 6px; vertical-align: -1px; }
+#chatLog b { font-weight: 600; }
+#chatLog .note { color: var(--muted); }
+#chat:not(.open) .old { display: none; }
+#chat.open #chatLog { overflow-y: auto; pointer-events: auto; scrollbar-width: thin; }
+#chatForm { width: 100%; pointer-events: auto; }
+#chatInput, #noteText, #noteList .edit, #names input { width: 100%; padding: 9px 12px; border: 2px solid var(--ink); border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 15px; }
+
+/* Developer note, above the button for it */
+#notes { position: absolute; left: 12px; bottom: 60px; display: grid; gap: 10px; width: min(440px, calc(100% - 24px)); padding: 14px; border-radius: 6px; background: var(--ice); }
+#notes header, #notes footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#notes h1 { font-size: 20px; font-weight: 600; }
+#notes h1 { margin-right: auto; }
+#notes .close, #noteSave, #notesAll, #notesCopy, #noteList button { padding: 6px 8px 6px 12px; font-size: 15px; }
+#noteText { min-height: 90px; max-height: 50vh; resize: vertical; }
+#notes p, #noteState, #notesState, #notesEmpty { color: var(--muted); }
+#notesAll, #notesCopy, #noteList button { padding-right: 12px; }
+#notesState, #notesEmpty { font-size: 16px; }
+#noteList { flex: 1; min-height: 0; padding: 0; overflow-y: auto; list-style: none; scrollbar-width: thin; }
+#noteList li { display: grid; gap: 6px; max-width: 80ch; padding: 14px 0; border-top: 1px solid var(--line); }
+#noteList h2 { font-size: 14px; font-weight: 400; color: var(--muted); }
+#noteList .text { font-size: 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#noteList .facts { font-size: 13px; color: var(--muted); }
+#noteList .buttons { display: flex; gap: 6px; }
+
 /* Menu (Esc) */
-#menu { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; background: rgba(217, 227, 234, .8); }
+#menu { position: absolute; inset: 0; display: grid; place-items: safe center; overflow: auto; background: rgba(217, 227, 234, .8); }
 #menu > div { display: grid; gap: 8px; width: min(440px, calc(100% - 24px)); padding: 24px; border-radius: 8px; background: var(--ice); }
 #menu h1 { margin-bottom: 6px; font-size: 30px; line-height: 1.1; font-weight: 600; }
 #menu button { justify-content: space-between; min-height: 44px; }
 #menu .close { background: var(--ink); color: #fff; }
 #menu .close:hover { background: #2a3d4d; }
+#names { display: flex; align-items: center; gap: 10px; }
+#names input { min-width: 0; border-width: 1px; border-color: #9fb1be; }
+#names input:focus { border-color: var(--ink); }
 #menu table { margin-top: 12px; border-collapse: collapse; }
 #menu th, #menu td { padding: 4px 0; font-weight: 400; text-align: left; }
-#menu tbody th, #invite, #crowd { color: var(--muted); }
+#menu tbody th, #lobbyBox { color: var(--muted); }
 #menu th i { margin-right: 7px; vertical-align: -2px; }
-#crowd { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; padding: 0; list-style: none; }
+#lobbyBox { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding: 12px 14px; border-radius: 6px; background: var(--sky); }
+#lobbyCode { color: var(--ink); font-size: 20px; letter-spacing: .06em; }
+#crowd { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0; list-style: none; }
 #crowd li { display: flex; align-items: center; gap: 7px; }
-#address { color: var(--ink); font-weight: 600; user-select: all; }
+#address { display: block; font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.invite, #menu .invite, .leave { padding-right: 14px; text-decoration: none; }
+#menu .leave { min-height: 44px; }
+.invite, #menu .invite { background: var(--ink); color: #fff; }
+.invite:hover, #menu .invite:hover { background: #2a3d4d; }
+.public :is(#notesAll, #tuneWrite) { display: none; }   /* not on the internet, see PUBLIC in server.js */
 
 /* No connection, or the game is full */
 #notice {
@@ -283,11 +339,199 @@ button:disabled { opacity: .45; cursor: default; }
 #tip i { width: 12px; height: 3px; border-radius: 2px; }
 /* Time-lapse at the end */
 #win button { margin: 14px auto 0; padding: 9px 16px; pointer-events: auto; }
-#replayAgain { padding: 7px 14px; font-size: 15px; }
+#win #winNew { margin-top: 6px; }
+#replayAgain, #replayNew { padding: 7px 14px; font-size: 15px; }
 #replay footer { display: flex; align-items: center; gap: 16px; font-size: 20px; }
 #replayClock { min-width: 74px; }
 #replayShare { min-width: 160px; text-align: right; }
 #replayBar { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) calc(var(--part, 0) * 100%), var(--line) 0); }
+
+/* Orbital strike (1) */
+#orbitalButton { white-space: nowrap; }
+#orbitalButton span { color: var(--muted); }
+#orbitalButton.can span { color: inherit; font-weight: 600; }
+#aimState { color: var(--muted); font-size: 16px; }
+#aimMap { touch-action: none; cursor: crosshair; }
+#orbital footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 17px; }
+#orbital p, #newGame p { color: var(--muted); font-size: 15px; }
+#aimAngle { flex: 0 1 320px; min-width: 120px; accent-color: var(--ink); }
+#aimDegrees { min-width: 44px; font-weight: 600; }
+#aimHits { color: var(--muted); }
+#aimFire, #voteStart { margin-left: auto; background: var(--ink); color: #fff; }
+#aimFire:not(:disabled):hover, #voteStart:hover { background: #2a3d4d; }
+
+/* New game: who is there, and one card per size, the own vote framed */
+#voteCancel, #voteLeave { margin-left: auto; }
+#newGame { overflow-y: auto; }
+#lobby { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+#lobby li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0 12px; min-width: 170px; padding: 10px 14px 10px 12px; border-radius: 8px; background: var(--sky); font-size: 17px; }
+#lobby li[hidden] { display: none; }
+#lobby .turn { box-shadow: inset 0 0 0 2px var(--ink); }
+#lobby .figure { grid-row: span 2; width: 34px; }
+.pencil { flex: none; width: 28px; height: 28px; padding: 5px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+#menu .pencil { min-height: 0; width: 38px; height: 38px; padding: 9px; background: var(--line); }
+.pencil:hover { background: #bccbd5; }
+.pencil[hidden] { display: none; }
+.pencil svg { display: block; width: 100%; fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+
+/* Name and colour of the own character, opens at the pencil */
+#look { position: fixed; z-index: 20; display: grid; gap: 8px; width: 268px; padding: 16px; border-radius: 8px; background: var(--ice); box-shadow: 0 0 0 2px var(--ink); font-size: 15px; }
+#look[hidden] { display: none; }
+#look label, #look span { color: var(--muted); }
+#look input { width: 100%; padding: 8px 11px; border: 1px solid #9fb1be; border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 17px; }
+#look input:focus { border-color: var(--ink); }
+#lookColors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+#lookColors button { padding: 5px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+#lookColors button:hover:not(:disabled) { background: var(--sky); }
+#lookColors button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ink); }
+#lookColors button:disabled { opacity: .22; cursor: not-allowed; }
+#lookColors svg { display: block; width: 100%; }
+#lookDone { padding: 9px; border: 0; border-radius: 4px; background: var(--ink); color: #fff; font: inherit; font-size: 16px; cursor: pointer; }
+#lookDone:hover { background: #2a3d4d; }
+#lobby small { grid-column: 2 / -1; color: var(--muted); font-size: 14px; }
+#mapChoice .votes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 26px; margin-top: 8px; color: var(--ink); }
+#mapChoice .votes .figure { width: 18px; margin: 0; }
+/* The countdown, above the maps. Empty it keeps its place, so that the maps do not jump under the mouse. */
+#voteCount { flex: none; align-self: center; margin-top: auto; display: grid; place-items: center; width: clamp(110px, 20vh, 170px); aspect-ratio: 1; border-radius: 50%; background: var(--ink); color: #fff; font-size: clamp(64px, 12vh, 104px); font-weight: 600; line-height: 1; }
+#voteCount:empty { visibility: hidden; }
+#voteState { margin-left: auto; font-size: 19px; }
+#voteState.soon { font-weight: 600; }
+#voteState + #voteStart { margin-left: 0; }
+#mapChoice { flex: none; margin-bottom: auto; display: grid; grid-template-columns: repeat(3, 1fr); align-content: center; gap: 16px; }
+#mapChoice button { display: grid; gap: 3px; padding: 18px; border: 0; border-radius: 8px; background: var(--sky); color: var(--muted); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+#mapChoice button:hover { background: #d0dce4; }
+#mapChoice button[aria-pressed="true"] { box-shadow: inset 0 0 0 3px var(--ink); }
+/* In low windows the pictures get smaller, so that the buttons below stay in sight. */
+#mapChoice svg { width: 100%; max-height: max(36px, 100vh - 625px); margin-bottom: 14px; fill: #9fb1be; }
+#mapChoice [aria-pressed="true"] svg { fill: var(--ink); }
+#mapChoice b { color: var(--ink); font-size: 24px; font-weight: 600; }
+#newGame footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* Editor for the values of config.js (B) */
+#editor { gap: 10px; font-size: 14px; }
+#editor button { padding: 7px 12px; border: 0; border-radius: 4px; background: var(--line); color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
+#editor button:not(:disabled):hover { background: #bccbd5; }
+#editor .close { display: flex; margin-left: 0; }
+#editor #tuneApply, #editor button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+#tuneState { margin-right: auto; color: var(--muted); font-size: 15px; }
+#tuneTabs, #tunePlayers, #tuneMaps { display: flex; flex-wrap: wrap; gap: 2px; }
+#tuneBody { flex: 1; min-height: 0; display: flex; gap: 24px; }
+/* The page scrolls in both directions, so that its scrollbars are always in sight. Heads and names stay. */
+#tunePage { flex: 1; min-width: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #9fb1be transparent; }
+#editor .dense thead th { position: sticky; top: 0; z-index: 1; background: var(--ice); }
+#editor .dense tbody th[scope="row"] { position: sticky; left: 0; background: var(--ice); }
+#editor .dense thead th:first-child { left: 0; z-index: 2; }
+#editor .dense .picked th[scope="row"] { background: var(--sky); }
+#tunePage > p { max-width: 80ch; margin-bottom: 8px; color: var(--muted); }
+#editor h2 { margin: 18px 0 6px; font-size: 17px; font-weight: 600; }
+#editor h2:first-child { margin-top: 0; }
+#editor table { border-collapse: collapse; }
+#editor th, #editor td { padding: 2px 8px 2px 0; font-weight: 400; text-align: left; white-space: nowrap; }
+#editor thead th { color: var(--muted); font-size: 13px; vertical-align: bottom; }
+#editor thead th[title]:not([title=""]) { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+#editor .dense thead th { white-space: normal; line-height: 1.15; }
+#editor .dense .out { text-align: right; }
+#editor .group th { padding-top: 10px; color: var(--muted); }
+#editor .picked { background: var(--sky); }
+#editor tbody th button { padding: 3px 6px; background: none; }
+#editor .out { color: var(--muted); }
+#editor .moved { color: var(--ink); font-weight: 600; }
+/* Pale = as in config.js, framed = changed, dark = changed but not applied yet */
+#editor input[type="text"], #editor select { width: 72px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; }
+#editor select { width: auto; }
+#editor input[type="color"] { width: 40px; height: 26px; padding: 2px; border: 1px solid var(--line); border-radius: 4px; background: var(--ice); }
+#editor input.wide { width: 120px; }
+#editor input.long { width: 260px; }
+#editor .own { border-color: var(--ink) !important; }
+#editor .draft { background: #cfe0ea !important; font-weight: 600; }
+#editor input:focus, #editor select:focus { box-shadow: 0 0 0 2px var(--ink); }
+#editor input.bad { background: var(--ink) !important; color: #fff; }
+#editor .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 5px 28px; margin-bottom: 8px; }
+#editor .line { display: flex; align-items: center; gap: 8px; }
+#editor .line span { flex: 1; }
+#editor .line small { width: 132px; color: var(--muted); font-size: 13px; }
+#tuneDetail { position: sticky; left: 0; display: grid; grid-template-columns: minmax(300px, 1fr) auto; gap: 24px; margin-top: 14px; padding: 14px; border-radius: 6px; background: var(--sky); }
+#tuneDetail > div:first-child { display: grid; gap: 6px; align-content: start; }
+#tuneDetail .line span { flex: 0 0 96px; }
+#tuneDetail .line .wide { flex: 1; }
+#tuneDetail .line small { width: auto; }
+#tuneDetail .levels { max-height: 260px; padding-right: 12px; overflow: hidden auto; }
+#tuneDetail .levels td, #tuneDetail .levels th { padding-right: 20px; }
+/* Skill tree editor: every cell holds the symbol, the name, and when it can be bought for how much */
+#tuneTreeHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+#tuneTreeHead p { flex: 1 1 280px; color: var(--muted); }
+#tuneTreeHead button { flex: none; }
+#editor button:disabled { cursor: default; }
+#tuneTree { position: relative; display: grid; grid-template: repeat(var(--rows), 88px) / repeat(var(--cols), minmax(92px, 1fr)); min-width: calc(var(--cols) * 92px); }
+.ways { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #b3c2cd; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ways .on { stroke: var(--ink); }
+.ways.over { z-index: 2; pointer-events: none; }
+#editor .step { position: relative; display: grid; justify-items: center; align-content: start; justify-self: center; padding: 6px 0 0; background: none; color: var(--muted); font-size: 13px; line-height: 16px; white-space: nowrap; cursor: grab; touch-action: pan-x pan-y; }
+#editor .step.picked { background: none; touch-action: none; }
+#editor .step:not(:disabled):hover { background: none; }
+.step > svg { width: 36px; height: 36px; padding: 6px; border-radius: 7px; background: var(--line); fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.step:hover > svg { background: #bccbd5; }
+.step.changed > svg { box-shadow: 0 0 0 2px var(--ink); }
+.step.picked > svg { box-shadow: 0 0 0 3px var(--pick); }
+.step b { margin-top: 3px; padding: 0 3px; background: var(--ice); color: var(--ink); font-weight: 400; }
+.step.changed b { font-weight: 600; }
+.step .facts { padding: 0 3px; background: var(--ice); font-size: 12px; }
+.step small { position: absolute; top: 0; left: calc(50% + 12px); padding: 0 4px; border-radius: 3px; background: var(--ice); font-size: 11px; line-height: 14px; }
+.step .dot { position: absolute; top: 31px; left: calc(50% + 11px); width: 14px; height: 14px; border: 3px solid var(--ice); border-radius: 50%; background: var(--ink); cursor: crosshair; opacity: 0; }
+.step .dot::after { content: ""; position: absolute; inset: -8px; }
+.step:is(:hover, .picked) .dot { opacity: 1; }
+#editor .step.dragged { z-index: 3; cursor: grabbing; opacity: .85; }
+#tuneTree .target { border-radius: 6px; background: rgba(82, 103, 122, .18); }
+#tuneStep { position: sticky; bottom: 0; left: 0; z-index: 2; display: grid; gap: 6px; margin-top: 6px; padding: 9px 12px; border-radius: 6px; background: var(--sky); }
+#tuneStep > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+#tuneStep b { font-size: 16px; font-weight: 600; }
+#tuneStep label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+#tuneStep .scroll { overflow-x: auto; scrollbar-width: thin; }
+#tuneStep th { position: sticky; left: 0; background: var(--sky); color: var(--muted); }
+#editor #tuneStep :is(th, td) { padding: 0 16px 0 0; }
+#editor dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; }
+#tunePage dl { gap: 10px 20px; max-width: 100ch; font-size: 15px; }
+#editor dt { color: var(--muted); }
+#editor dd small, #tuneBefore { margin: 0 0 0 8px; color: var(--muted); font-size: 13px; }
+#editor dd span { margin-right: 8px; }
+#editor dd small { display: inline-block; margin: 0; }
+#tuneRun { flex: 0 0 290px; display: grid; gap: 7px; align-content: start; overflow-y: auto; padding: 0 8px 0 20px; border-left: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: #9fb1be transparent; }
+#tuneRun > * { min-width: 0; }
+#tuneRun.busy #tuneTime { opacity: .4; }
+#tuneTime { font-size: 40px; line-height: 1; font-weight: 600; }
+#tuneCurve { width: 100%; height: 130px; }
+#tuneLegend { color: var(--muted); font-size: 13px; }
+#tuneLegend i { display: inline-block; width: 14px; height: 2px; margin: 0 6px 0 0; vertical-align: middle; background: var(--ink); }
+#tuneLegend i + i { margin-left: 12px; background: #9fb1be; }
+#tuneRun input[type="range"] { width: 100%; margin: 0; accent-color: var(--ink); }
+#editor footer { display: flex; align-items: center; gap: 14px; min-height: 34px; padding-top: 8px; border-top: 1px solid var(--line); }
+#tuneRange { position: fixed; z-index: 5; padding: 5px 9px; border-radius: 4px; background: var(--ink); color: #fff; pointer-events: none; white-space: nowrap; }
+#tuneHelp { flex: 1; color: var(--muted); font-size: 15px; }
+#tuneHelp.bad, #tuneState.bad { color: var(--ink); font-weight: 600; }
+
+/* ---------- Start page (home.html) ---------- */
+
+#home { overflow: auto; background: var(--ice); font-size: 17px; }
+#home main { display: grid; gap: 14px; width: min(440px, 100% - 40px); margin: clamp(24px, 16vh, 160px) auto 40px; }
+#home h1 { font-size: 56px; line-height: 1; font-weight: 600; }
+#home h2 { margin-bottom: 10px; font-size: 17px; font-weight: 400; color: var(--muted); }
+#home p, #home label { color: var(--muted); }
+#home button { justify-content: center; min-height: 48px; padding-inline: 20px; }
+#home button:not(:disabled):hover { background: #bccbd5; }
+#home #createButton { margin-top: 14px; background: var(--ink); color: #fff; font-size: 20px; }
+#home #createButton:not(:disabled):hover { background: #2a3d4d; }
+#home #homeNote { padding: 12px 14px; border-radius: 6px; background: var(--sky); color: var(--ink); }
+#joinForm { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 14px; }
+#joinForm label { grid-column: 1 / 3; }
+#codeInput { min-width: 0; padding: 8px 14px; border: 1px solid #9fb1be; border-radius: 4px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 20px; text-transform: uppercase; }
+#codeInput:focus { border-color: var(--ink); }
+#played { margin-top: 26px; }
+#playedList { display: grid; gap: 8px; padding: 0; list-style: none; }
+#playedList a { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-radius: 6px; background: var(--sky); color: var(--ink); text-decoration: none; }
+#playedList a:hover { background: #d0dce4; }
+#playedList b { font-size: 20px; letter-spacing: .06em; }
+#playedList span { grid-column: 1 / 3; color: var(--muted); font-size: 15px; }
+#playedList small { grid-area: 1 / 2; align-self: center; color: var(--muted); font-size: 15px; }
 
 /* Narrow windows */
 @media (max-width: 620px) {
@@ -299,4 +543,162 @@ button:disabled { opacity: .45; cursor: default; }
   #incomeBody { flex-direction: column; gap: 10px; }
   #incomeBody table { margin-top: 0; width: 100%; font-size: 14px; }
   #incomeBody th, #incomeBody td { padding-block: 3px; }
+}
+
+/* ---------- Fingers instead of keys: phones and tablets (class "touch", see game.js) ---------- */
+
+body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
+.touch .keyOnly, .touch kbd, .touch #mapButton, .touch #notesButton, .touch #dayClock, .touch #speed { display: none; }
+.touch {
+  --l: max(10px, env(safe-area-inset-left));
+  --r: max(10px, env(safe-area-inset-right));
+  --t: max(10px, env(safe-area-inset-top));
+  --b: max(10px, env(safe-area-inset-bottom));
+  position: fixed;   /* no pulling the page around */
+  inset: 0;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+.touch #stage { height: 100dvh; }
+.touch :is(input, textarea, #address, #noteList .text) { -webkit-user-select: text; user-select: text; }
+.touch :is(input:not([type="range"]), textarea, select) { font-size: 16px !important; }   /* below that iPhones zoom in */
+.touch :is(#view, #chart, #pad) { touch-action: none; }
+.touch button.tapOnly { display: flex; }
+
+/* Thumbs */
+.touch #pad { display: block; }
+#stick {
+  position: absolute;
+  left: calc(var(--l) + 66px);
+  top: calc(100% - var(--b) - 74px);
+  width: 112px;
+  height: 112px;
+  margin: -56px;
+  border-radius: 50%;
+  background: rgba(238, 243, 246, .4);
+  box-shadow: inset 0 0 0 2px rgba(22, 36, 47, .3);
+  pointer-events: none;
+}
+#stick i { position: absolute; inset: 31px; border-radius: 50%; background: rgba(22, 36, 47, .4); }
+#stick.held i { background: var(--ink); }
+#fireButton {
+  position: absolute;
+  right: calc(var(--r) + 6px);
+  bottom: calc(var(--b) + 16px);
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(238, 243, 246, .8);
+  box-shadow: inset 0 0 0 2px rgba(22, 36, 47, .3);
+  color: var(--ink);
+  touch-action: none;
+}
+#fireButton.held { background: var(--ink); color: #fff; }
+#pad svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.finale #pad { opacity: 0; pointer-events: none; }
+
+/* Panels: mountain and chat on the left, money and menu on the right, the lower half stays free */
+.touch .hud { top: var(--t); padding: 8px 10px; }
+.touch #mountain { left: var(--l); width: 142px; }
+.touch #progress { font-size: 13px; white-space: nowrap; }
+.touch .row { margin-top: 4px; }
+.touch #intro { position: absolute; top: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 160px)); margin: 0; padding: 8px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); font-size: 14px; }
+.touch #wallet { right: var(--r); gap: 0; max-width: calc(100% - var(--l) - var(--r) - 150px); }
+.touch #money { font-size: 24px; }
+.touch #rate { max-width: 132px; font-size: 12px; line-height: 1.25; white-space: normal; }
+.touch #shopButton { min-height: 44px; padding: 9px 14px; }
+.touch #timer { top: calc(var(--wallet, 70px) + 8px); bottom: auto; right: var(--r); gap: 10px; padding: 0 0 0 12px; }
+.touch #playClock { font-size: 16px; }
+.touch #menuButton { min-height: 40px; padding: 8px 14px; }
+.touch #lag { top: calc(var(--wallet, 70px) + 56px); right: var(--r); bottom: auto; max-width: 240px; font-size: 12px; pointer-events: none; }
+.touch #chat { top: calc(var(--mountain, 110px) + 8px); bottom: auto; left: var(--l); width: min(300px, calc(100% - var(--l) - 150px)); }
+.touch #chat .buttons { order: -1; flex-wrap: wrap; }
+.touch :is(#chatButton, #orbitalButton) { min-height: 40px; padding: 8px 12px; }
+.touch #chatLog { max-height: 130px; font-size: 14px; }
+/* While writing: at the top, where the keyboard cannot cover it */
+.touch #chat.open { top: 0; left: 0; z-index: 3; width: 100%; padding: var(--t) var(--r) 10px var(--l); background: var(--ice); }
+.touch #chat.open #chatForm { order: -1; }
+.touch #chat.open #chatLog { max-height: 26dvh; }
+.touch #notes { top: var(--t); bottom: auto; left: var(--l); width: min(440px, calc(100% - var(--l) - var(--r))); }
+.touch #notes { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+.touch #notes h1 { font-size: 16px; }
+.touch #notes header { gap: 6px; }
+.touch #notes header button { padding-inline: 9px; font-size: 14px; white-space: nowrap; }
+.touch #noteText { min-height: 70px; max-height: 26dvh; }
+
+/* Shop: the whole screen. The tree scrolls, the explanation and the button for buying stay. */
+.touch #shop:not([hidden]) {
+  inset: 0 !important;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: none !important;
+  padding: var(--t) var(--r) var(--b) var(--l);
+  border-radius: 0;
+  overflow: hidden;
+}
+.touch #shopHead b { margin: 0 auto 0 0 !important; font-size: 24px; }
+.touch #shopHead { padding: 0 0 8px; }
+.touch #shopHead button { min-height: 40px; padding: 8px 14px; }
+.touch #treeBox { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; }
+.touch #tree { min-width: calc(var(--cols) * 84px); min-height: 100%; grid-template-rows: repeat(var(--rows), minmax(84px, 1fr)); }
+.touch .node { scroll-margin: 20px; }
+.touch #detail { position: static; flex: none; padding: 10px 0 0; }
+.touch #detail p { min-height: 2.7em; }
+#upBuy { grid-column: 1 / 3; align-items: center; justify-content: center; min-height: 48px; margin-top: 6px; border: 0; border-radius: 4px; background: var(--line); color: var(--muted); font: inherit; font-size: 18px; }
+#upBuy.can { background: var(--ink); color: #fff; }
+#upBuy.can:active { background: #2a3d4d; }
+
+/* Full screens and menu */
+.touch .screen { gap: 10px; padding: var(--t) var(--r) var(--b) var(--l); }
+.touch .screen h1 { font-size: 22px; }
+.touch :is(.close, #zoom button, #ranges button, #replayAgain, #replayNew, #aimFire, #voteStart, #voteCancel, .invite, .leave, #notesAll, #notesCopy, #noteSave, #noteList button, #lookDone) { min-height: 40px; padding-inline: 14px; }
+.touch #aimAngle { flex: 1 1 140px; height: 40px; }
+.touch #orbital p.tapOnly, .touch #tapHelp { display: block; }
+#tapHelp { padding: 8px 0 0; list-style: none; color: var(--muted); }
+#tapHelp li { margin-top: 6px; }
+#tapHelp b { color: var(--ink); font-weight: 600; }
+.touch #menu { padding: var(--t) var(--r) var(--b) var(--l); }
+.touch #menu > div { width: min(440px, 100%); padding: 18px; }
+.touch #look { max-height: calc(100dvh - 16px); overflow-y: auto; }
+.touch #win h1 { font-size: 32px; }
+.touch #voteCount:empty { display: none; }
+.touch #mapChoice .votes { min-height: 20px; margin-top: 2px; }
+.touch #tuneBody { display: block; overflow-y: auto; }
+.touch #tunePage { overflow: auto hidden; }
+.touch #tuneRun { margin-top: 20px; padding: 0; border: 0; overflow: visible; }
+.touch #editor .lines { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+
+@media (orientation: portrait) and (max-width: 620px) {
+  .touch #shopWay { display: none; }   /* the shop says it, too */
+  .touch :is(#mapScreen, #incomeScreen, #replay) header > :not(h1, .close) { order: 1; }
+  .touch #mapChoice { grid-template-columns: 1fr; gap: 10px; }
+  .touch #mapChoice button { grid-template-columns: 104px 1fr; gap: 0 16px; padding: 8px 14px; font-size: 15px; }
+  .touch #mapChoice svg { grid-row: 1 / 5; align-self: center; max-height: 60px; margin: 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .touch #intro { top: 0; left: calc(100% + 8px); width: 240px; font-size: 13px; }
+  .touch #shop:not([hidden]) { display: grid; grid-template: auto auto 1fr / 1fr 250px; column-gap: 14px; }
+  .touch :is(#shopHead, #shopFar) { grid-column: 1 / 3; }
+  .touch #treeBox { grid-row: 3; }
+  .touch #detail { grid-row: 3; align-content: start; padding: 0 0 0 14px; border: 0; border-left: 1px solid var(--line); overflow-y: auto; }
+  .touch #incomeBody { flex-direction: row; gap: 18px; }
+  .touch #incomeBody table { display: block; width: auto; max-height: 100%; overflow-y: auto; font-size: 13px; }
+  .touch #lag { top: var(--t); right: auto; left: 50%; max-width: 280px; transform: translateX(-50%); }
+  .touch #layers { font-size: 12px; gap: 2px 12px; }
+  .touch #newGame { gap: 6px; }
+  .touch #mapChoice button { gap: 0; padding: 6px 12px; font-size: 14px; }
+  .touch #mapChoice svg { max-height: 34px; margin-bottom: 2px; }
+  .touch #mapChoice b { font-size: 19px; }
+  .touch #lobby li { padding-block: 3px; }
+  .touch #voteCount { width: 72px; font-size: 44px; }
 }

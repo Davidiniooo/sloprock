@@ -1,131 +1,44 @@
 'use strict';
 
-/* Serves the page and runs the one game everybody on this server plays together.
+/* Serves the pages and brings the players to their lobby. The games themselves run in processes
+   of their own, see lobbies.js and lobby.js.
+     /             start page: new lobby, enter a code, lobbies played before
+     /CODE/        the game in this lobby, /CODE/ws its connection
+     /lobbies      POST makes a new one, GET ?codes=A,B says how they are doing
    Settings (environment variables):
-     PORT  port, default 8080
-     HOST  address to listen on, default 0.0.0.0 = the whole network
-     DATA  folder for the save, default data/ next to this folder
+     PORT     port, default 8080
+     HOST     address to listen on, default 0.0.0.0 = the whole network
+     PUBLIC   1 = on the internet: nobody may write config.js from the editor or read the developer notes
+     LOBBIES  how many may run at the same time, default 20. Each is a process with about 80 MB
+     IDLE     minutes until an empty lobby goes to sleep, default 5
+     NOTES    file for the developer notes (key N in the game), default dev-notes.md in the main folder.
+              Next to it: the same with -plain in its name, only the texts
+     DATA     folder for everything that is saved, default data/. The lobbies are in lobbies/CODE/
 
-   Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
-     join { id, two }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   reset   income   replay
-   Messages to the browser: hello, places, state, income, replay, full (JSON) and the binary
-   ones in protocol.js.
+   There is no login: whoever knows the code of a lobby is in. Behind a proxy (HTTPS) it has to pass on
+   the Host header and WebSockets, otherwise the browsers of the players are refused, see sameSite. */
 
-   There is no login: whoever reaches the port may play, cheat and restart the game. */
-
-const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const vm = require('vm');
-const { WebSocketServer } = require('./vendor/ws');
+const createLobbies = require('./lobbies.js');
+const createNotes = require('./notes.js');
+const { PAGE_FILES, HOME_FILES } = require('./files.js');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.PORT || 8080), HOST = process.env.HOST || '0.0.0.0';
-const DATA = path.resolve(process.env.DATA || path.join(ROOT, 'data'));
-const SAVE = path.join(DATA, 'save.json');
+const DATA = path.resolve(process.env.DATA || path.join(ROOT, 'data')), FOLDER = path.join(DATA, 'lobbies');
+const NOTES = path.resolve(process.env.NOTES || path.join(ROOT, 'dev-notes.md'));
+const MAX_ASKED = 30;   // lobbies in one question of the start page
 
-const SEND_EVERY = 1;              // ticks between two snapshots
-const STATE_EVERY = 12;            // ticks between two states (money, levels)
-const SAVE_MS = 10000;
-const PING_MS = 5000;              // whoever misses two pings in a row is gone
-const MAX_BACKLOG = 4 * 1024 * 1024;   // bytes waiting for a slow connection before it is cut
-const MAX_CONNECTIONS = 32;
+/* ---------- Developer notes: one file for all lobbies ---------- */
 
-// The same classic scripts as in the browser. They share their globals here, too.
-for (const file of ['config.js', 'mountain.js', 'protocol.js']) {
-  vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: file });
-}
-const createGame = require('./sim.js');
+const { dir, name: noteName, ext } = path.parse(NOTES);
+const notes = createNotes({ file: NOTES, plain: path.join(dir, `${noteName}-plain${ext}`), old: path.join(DATA, 'dev-notes-old.md') });
+notes.refresh().catch(error => console.error(`Could not read the notes: ${error.message}`));
 
-/* ---------- Save ---------- */
-
-const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
-fs.mkdirSync(DATA, { recursive: true });
-
-function openGame() {
-  if (!fs.existsSync(SAVE)) return createGame();
-  try {
-    const saved = JSON.parse(fs.readFileSync(SAVE, 'utf8'));
-    if (saved.seed !== CONFIG.seed || saved.size !== MOUNTAIN.total) {
-      const copy = path.join(DATA, `save-old-mountain-${stamp()}.json`);
-      fs.copyFileSync(SAVE, copy);
-      console.warn(`The mountain has changed, only money and upgrades are kept. Old save: ${copy}`);
-    }
-    return createGame(saved);
-  } catch (error) {
-    const copy = path.join(DATA, `save-broken-${stamp()}.json`);
-    fs.renameSync(SAVE, copy);
-    console.warn(`Could not read the save (${error.message}), starting a new game. Moved it to ${copy}`);
-    return createGame();
-  }
-}
-const game = openGame();
-let unsaved = false;
-
-// First next to it, then rename: a crash while writing never damages the save
-function saveNow() {
-  if (!unsaved) return;
-  try {
-    const next = SAVE + '.tmp';
-    fs.writeFileSync(next, JSON.stringify(game.save()));
-    fs.renameSync(next, SAVE);
-    unsaved = false;
-  } catch (error) {
-    console.error(`Could not save: ${error.message}`);
-  }
-}
-setInterval(saveNow, SAVE_MS);
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { saveNow(); process.exit(0); });
-
-/* ---------- Page ---------- */
-
-// Only these files are served, nothing else in the folder
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-const FILES = ['index.html', 'style.css', 'config.js', 'mountain.js', 'protocol.js', 'game.js', 'balance.html', 'balance.js'];
-
-// Changes with every version, so that open pages reload after an update
-const build = crypto.createHash('sha256');
-for (const file of FILES) build.update(fs.readFileSync(path.join(ROOT, file)));
-const BUILD = build.digest('hex').slice(0, 12);
-
-const server = http.createServer((req, res) => {
-  const send = (code, type, body) => {
-    res.writeHead(code, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    res.end(req.method === 'HEAD' ? undefined : body);
-  };
-  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'Method not allowed');
-  const name = req.url.split('?')[0].slice(1) || 'index.html';
-  if (name === 'save.json') return send(200, 'application/json', JSON.stringify(game.save()));   // for balance.html
-  if (!FILES.includes(name)) return send(404, 'text/plain', 'Not found');
-  fs.readFile(path.join(ROOT, name), (error, body) => {
-    if (error) send(500, 'text/plain', 'Error');
-    else send(200, TYPES[path.extname(name)], body);
-  });
-});
-
-/* ---------- Connections ---------- */
-
-// Other websites must not be able to connect through the browser of someone in this network
-function sameSite({ req }) {
-  const { origin, host } = req.headers;
-  if (!origin) return true;
-  try { return new URL(origin).host === host; } catch { return false; }
-}
-const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 1024, perMessageDeflate: false, verifyClient: sameSite });
-sockets.on('error', () => { /* the web server reports it, see the end */ });
-const connections = new Set();   // everybody who has joined: { ws, id, slots }
-
-const send = (ws, message) => { if (ws.readyState === 1) ws.send(JSON.stringify(message)); };
-function broadcast(data) {
-  for (const { ws } of connections) {
-    if (ws.bufferedAmount > MAX_BACKLOG) ws.terminate();   // the browser connects again and starts fresh
-    else if (ws.readyState === 1) ws.send(data);
-  }
-}
-const sendState = () => broadcast(JSON.stringify({ t: 'state', ...game.state() }));
+/* ---------- Lobbies ---------- */
 
 function addresses() {
   if (HOST !== '0.0.0.0' && HOST !== '::') return [`http://${HOST}:${PORT}`];
@@ -133,105 +46,125 @@ function addresses() {
     .filter(([name]) => !/^(docker|br-|veth|virbr)/.test(name))
     .flatMap(([, list]) => list.filter(a => a.family === 'IPv4' && !a.internal).map(a => `http://${a.address}:${PORT}`));
 }
+const isFirstStart = !fs.existsSync(FOLDER);
+const lobbies = createLobbies({
+  folder: FOLDER,
+  idle: Number(process.env.IDLE || 5) * 60000,
+  most: Number(process.env.LOBBIES || 20),
+  env: { BACKUPS: DATA, ADDRESS: addresses()[0] || '' },
+  handlers: {
+    notes: () => notes.list(),
+    noteAdd: note => notes.add(note),
+    noteChange: ({ id, text }) => notes.change(id, text),
+  },
+});
 
-function join(ws, { id, two }) {
-  if (typeof id !== 'string' || !id || id.length > 64) return null;
-  const slot = game.join(id);
-  if (slot < 0) {
-    send(ws, { t: 'full', max: PLAYERS.length });
-    ws.close();
-    return null;
+// The game from before there were lobbies becomes one. Its files stay where they are.
+if (isFirstStart && fs.existsSync(path.join(DATA, 'save.json'))) {
+  const code = lobbies.create();
+  for (const file of ['save.json', 'tuning.json']) {
+    if (fs.existsSync(path.join(DATA, file))) fs.copyFileSync(path.join(DATA, file), path.join(lobbies.dirOf(code), file));
   }
-  const me = { ws, id, slots: [slot] };
-  if (two === true) addSecond(me);
-  send(ws, { t: 'hello', build: BUILD, slots: me.slots, address: addresses()[0] || null, state: game.state() });
-  ws.send(game.world());
-  connections.add(me);
-  return me;
-}
-function addSecond(me) {
-  const slot = me.slots.length < 2 ? game.join(me.id + '/2') : -1;
-  if (slot >= 0) me.slots.push(slot);
 }
 
-const HANDLERS = {
-  keys(me, { p, k }) { if (me.slots[p] !== undefined && Number.isInteger(k)) game.setKeys(me.slots[p], k); },
-  two(me, { on }) {
-    if (on === true) addSecond(me);
-    else if (me.slots.length > 1) game.leave(me.slots.pop());
-    send(me.ws, { t: 'places', slots: me.slots });
-  },
-  buy(me, { p, id }) { if (me.slots[p] !== undefined && game.buy(me.slots[p], id)) sendState(); },
-  cheat(me, { on }) { game.setCheat(on === true); sendState(); },
-  maxAll() { game.maxAll(); sendState(); },
-  reset() {
-    unsaved = true;
-    saveNow();
-    // One step back, in case somebody restarted by accident
-    if (fs.existsSync(SAVE)) fs.copyFileSync(SAVE, path.join(DATA, 'save-before-restart.json'));
-    game.reset();
-    unsaved = true;
-    saveNow();
-    broadcast(game.world());
-    sendState();
-  },
-  income(me) { send(me.ws, { t: 'income', ...game.income() }); },
-  replay(me) { send(me.ws, { t: 'replay', ...game.replay() }); },
-};
+/* ---------- Pages ---------- */
 
-sockets.on('connection', ws => {
-  if (sockets.clients.size > MAX_CONNECTIONS) { ws.close(); return; }
-  let me = null;
-  ws.missed = 0;
-  ws.on('pong', () => { ws.missed = 0; });
-  ws.on('error', () => { /* close follows */ });
-  ws.on('message', (data, isBinary) => {
-    let m;
-    try { m = JSON.parse(isBinary ? '' : data); } catch { return; }
-    if (!m || typeof m !== 'object') return;
-    if (!me) { if (m.t === 'join') me = join(ws, m); return; }
-    if (typeof m.t === 'string' && Object.hasOwn(HANDLERS, m.t)) HANDLERS[m.t](me, m);
-  });
-  ws.on('close', () => {
-    if (!me) return;
-    connections.delete(me);
-    me.slots.forEach(game.leave);
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+
+// Other websites must not be able to connect or make lobbies through the browser of a player
+function sameSite({ headers: { origin, host } }) {
+  if (!origin) return true;
+  try { return new URL(origin).host === host; } catch { return false; }
+}
+// /CODE/rest -> { code, rest }, null for everything else. rest is undefined without the second slash.
+function lobbyOf(url) {
+  const [, code, rest] = /^\/([a-z0-9]{6})(?:\/([^?]*))?(?:\?.*)?$/i.exec(url) || [];
+  return code ? { code: code.toUpperCase(), typed: code, rest } : null;
+}
+
+async function answer(req, res) {
+  const send = (status, type, body, headers) => {
+    res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...headers });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  };
+  const sendJson = (status, value) => send(status, 'application/json', JSON.stringify(value));
+  const goTo = where => send(302, 'text/plain', '', { Location: where });
+  const sendFile = async (name, extra = '') => send(200, TYPES[path.extname(name)], await fs.promises.readFile(path.join(ROOT, name), 'utf8') + extra);
+
+  const { pathname, searchParams } = new URL(req.url, 'http://server');
+  if (req.method === 'POST' && pathname === '/lobbies') {
+    if (!sameSite(req)) return send(403, 'text/plain', 'Forbidden');
+    const code = lobbies.isFull() ? null : lobbies.createByPlayer();
+    return code ? sendJson(201, { code }) : sendJson(503, { error: 'busy' });
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain', 'Method not allowed');
+  if (pathname === '/lobbies') {
+    const codes = (searchParams.get('codes') || '').split(',').slice(0, MAX_ASKED);
+    return sendJson(200, codes.filter(lobbies.exists).map(lobbies.info));
+  }
+
+  const place = lobbyOf(pathname);
+  if (!place) {
+    const name = pathname.slice(1) || 'home.html';
+    return HOME_FILES.includes(name) ? sendFile(name) : send(404, 'text/plain', 'Not found');
+  }
+  const { code, typed, rest } = place, name = rest || 'index.html', isPage = name === 'index.html';
+  if (!lobbies.exists(code)) return isPage ? goTo(`/?missing=${code}`) : send(404, 'text/plain', 'Not found');
+  if (rest === undefined || typed !== code) return goTo(`/${code}/${rest || ''}`);
+  if (name !== 'save.json' && !PAGE_FILES.includes(name)) return send(404, 'text/plain', 'Not found');
+  if (!lobbies.isRunning(code) && lobbies.isFull()) return isPage ? goTo(`/?busy=${code}`) : send(503, 'text/plain', 'Busy');
+  if (name === 'save.json') return send(200, 'application/json', await (await lobbies.wake(code)).link.ask('save'));
+  // Every lobby has its own values from the editor
+  if (name === 'tuning.js') return sendFile(name, `\nTUNING.set(${JSON.stringify(await (await lobbies.wake(code)).link.ask('live'))});\n`);
+  return sendFile(name);
+}
+
+const server = http.createServer((req, res) => {
+  answer(req, res).catch(error => {
+    console.error(`${req.method} failed: ${error.message}`);
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
+    res.end();
   });
 });
-setInterval(() => {
-  for (const ws of sockets.clients) {
-    if (++ws.missed > 2) ws.terminate();
-    else ws.ping();
+
+// The connection itself moves to the process of the lobby, nothing of the game goes through here
+server.on('upgrade', async (req, socket, head) => {
+  socket.on('error', () => { /* gone, the browser tries again */ });
+  const refuse = status => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+  const place = lobbyOf(req.url);
+  if (!sameSite(req)) return refuse('403 Forbidden');
+  if (!place || place.rest !== 'ws' || !lobbies.exists(place.code)) return refuse('404 Not Found');
+  try {
+    const { link } = await lobbies.wake(place.code);
+    if (!socket.destroyed) link.tell('player', { headers: req.headers, head: head.toString('base64') }, socket);
+  } catch (error) {
+    console.error(error.message);
+    refuse('503 Service Unavailable');
   }
-}, PING_MS);
+});
 
-/* ---------- Clock: the game stands still while nobody is connected ---------- */
+/* ---------- Start and end ---------- */
 
-const STEP_MS = 1000 / PROTOCOL.TICKS;
-let last = performance.now(), behind = 0, ticks = 0;
-
-setInterval(() => {
-  const now = performance.now();
-  behind = Math.min(behind + now - last, 250);   // after a hiccup the game rather loses time than rushes
-  last = now;
-  if (!game.count()) { behind = 0; return; }
-  while (behind >= STEP_MS) {
-    behind -= STEP_MS;
-    game.step();
-    unsaved = true;
-    if (++ticks % SEND_EVERY === 0) broadcast(game.snapshot());
-    if (ticks % STATE_EVERY === 0) sendState();
-  }
-}, 4);
-
+let ending = false;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, async () => {
+    if (ending) return;
+    ending = true;
+    server.close();
+    await lobbies.stopAll();   // they save first
+    process.exit(0);
+  });
+}
 server.on('error', error => {
   if (error.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Try another one: PORT=8081 ./start.sh`);
   else console.error(error.message);
   process.exit(1);
 });
 server.listen(PORT, HOST, () => {
+  const local = `http://${HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST}:${PORT}`, last = lobbies.latest(5);
   console.log('\nSloprock is running. Open it in a browser:\n');
-  console.log(`  on this computer     http://localhost:${PORT}`);
+  console.log(`  on this computer     ${local}`);
   for (const address of addresses()) console.log(`  in your network      ${address}`);
-  console.log(`\nSave: ${SAVE}\nStop with Ctrl+C.\n`);
+  if (last.length) console.log(`\nPlayed last:\n\n${last.map(code => `  ${local}/${code}/`).join('\n')}`);
+  console.log(`\nSaves: ${FOLDER}\nStop with Ctrl+C.\n`);
 });

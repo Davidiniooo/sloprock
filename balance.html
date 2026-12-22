@@ -25,7 +25,7 @@
     #controls > div { display: grid; gap: 5px; align-content: start; }
     .label { color: var(--muted); font-size: 14px; }
     .set { display: flex; gap: 2px; }
-    button {
+    button, .set a {
       padding: 7px 13px;
       border: 0;
       border-radius: 4px;
@@ -34,8 +34,9 @@
       font: inherit;
       cursor: pointer;
     }
-    button:hover { background: #bccbd5; }
-    button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    .set a { text-decoration: none; }
+    button:hover, .set a:hover { background: #bccbd5; }
+    button[aria-pressed="true"], .set a[aria-current] { background: var(--ink); color: #fff; }
     button:disabled { opacity: .45; cursor: default; }
     input[type="range"] { width: 220px; height: 36px; accent-color: var(--ink); }
     :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
@@ -88,10 +89,15 @@
 
     <div id="controls">
       <div>
+        <span class="label">Berg</span>
+        <div class="set" id="maps"></div>
+      </div>
+      <div>
         <span class="label">Spieler</span>
         <div class="set" id="players" role="group" aria-label="Spieler">
           <button type="button" data-players="1" aria-pressed="false">1</button>
           <button type="button" data-players="2" aria-pressed="true">2</button>
+          <button type="button" data-players="3" aria-pressed="false">3</button>
           <button type="button" data-players="4" aria-pressed="false">4</button>
           <button type="button" data-players="8" aria-pressed="false">8</button>
         </div>
@@ -147,8 +153,11 @@
     </table></div>
   </main>
 
+  <script src="dom.js"></script>
   <script src="config.js"></script>
+  <script src="tuning.js"></script>
   <script src="mountain.js"></script>
+  <script src="model.js"></script>
   <script src="balance.js"></script>
 </body>
 </html>

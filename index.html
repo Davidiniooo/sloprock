@@ -2,18 +2,29 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#d9e3ea">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Sloprock</title>
+  <meta property="og:title" content="Sloprock: Komm in die Lobby">
+  <meta property="og:description" content="Tragt zusammen einen Berg ab. Der Link führt direkt ins Spiel.">
   <meta name="claude:search" content="Sloprock ist ein 2D-Incremental-Game in Seitenansicht für ein bis acht Spieler im selben Netzwerk. Man trägt einen riesigen Berg aus Blöcken ab und kauft in einem Skilltree Upgrades für Spieler, Werkzeug, Wirtschaft und Drohnen. Minimalistischer, kühler Look. Koop-Mining-Game, ähnlich Terraria oder Motherload.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main id="stage">
     <canvas id="view" aria-label="Spielfeld"></canvas>
+    <div id="pad">
+      <div id="stick" aria-hidden="true"><i></i></div>
+      <button id="fireButton" type="button" aria-label="Laserbohrer, halten" hidden></button>
+    </div>
+
     <div id="win" hidden>
       <h1>Der Berg ist weg.</h1>
       <p id="winText"></p>
       <button id="replayButton" type="button" hidden>Zeitraffer ansehen</button>
+      <button id="winNew" type="button">Neues Spiel</button>
     </div>
 
     <div id="mountain" class="hud">
@@ -34,10 +45,23 @@
       <button id="shopButton" type="button" aria-expanded="false" aria-controls="shop">Shop <kbd id="shopKey">E</kbd><span id="shopWay" title="Entfernung zum Shop in Blöcken" hidden></span></button>
     </div>
 
+    <div id="chat">
+      <ul id="chatLog" role="log" aria-label="Chat"></ul>
+      <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" enterkeyhint="send" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
+      <div class="buttons">
+        <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
+        <button id="notesButton" type="button" aria-expanded="false" aria-controls="notes">Notiz <kbd>N</kbd></button>
+        <button id="orbitalButton" type="button" aria-expanded="false" aria-controls="orbital" hidden>Orbitalschlag <span id="orbitalState"></span> <kbd>1</kbd></button>
+      </div>
+    </div>
+
+    <div id="lag" class="hud" role="status" hidden><b>Es ruckelt</b><span id="lagText"></span></div>
+
     <div id="timer" class="hud">
       <div>
         <div id="playClock" title="Spielzeit">0:00</div>
         <div id="dayClock" title="Uhrzeit"></div>
+        <div id="speed" title="Bilder pro Sekunde auf diesem Gerät und Antwortzeit des Servers"></div>
       </div>
       <button id="menuButton" type="button" aria-expanded="false" aria-controls="menu">Menü <kbd>Esc</kbd></button>
     </div>
@@ -49,12 +73,32 @@
         <b id="shopMoney"></b>
         <button id="shopClose" class="close" type="button">Schließen <kbd id="shopExit"></kbd></button>
       </header>
-      <div id="tree"></div>
+      <p id="shopFar" role="status" hidden></p>
+      <div id="treeBox"><div id="tree"></div></div>
       <div id="detail">
         <b id="upName"></b><span id="upLevel"></span>
         <p id="upInfo"></p>
         <span id="upValue"></span><span><span id="upCost"></span> <kbd id="upKey"></kbd></span>
+        <button id="upBuy" class="tapOnly" type="button">Kaufen</button>
       </div>
+    </section>
+
+    <section id="notes" aria-label="Entwicklernotiz" hidden>
+      <header><h1>Entwicklernotiz</h1><button id="notesAll" type="button">Alle Notizen</button><button class="close" type="button">Schließen <kbd>Esc</kbd></button></header>
+      <textarea id="noteText" rows="6" placeholder="Was ist dir beim Testen aufgefallen?" aria-label="Notiz"></textarea>
+      <p>Uhrzeit, Name, Spielzeit, Position und Spielstand kommen automatisch dazu.</p>
+      <footer><button id="noteSave" type="button">Speichern <kbd>Strg Enter</kbd></button><span id="noteState" role="status"></span></footer>
+    </section>
+
+    <section id="notesScreen" class="screen" aria-label="Alle Entwicklernotizen" hidden>
+      <header>
+        <h1>Entwicklernotizen</h1>
+        <button id="notesCopy" type="button">Nur Text kopieren</button>
+        <span id="notesState" role="status"></span>
+        <button class="close" type="button">Schließen <kbd>Esc</kbd></button>
+      </header>
+      <p id="notesEmpty" hidden>Noch keine Notizen. Mit N schreibt ihr die erste.</p>
+      <ul id="noteList"></ul>
     </section>
 
     <section id="mapScreen" class="screen" aria-label="Karte" hidden>
@@ -68,7 +112,7 @@
         </div>
         <button class="close" type="button">Schließen <kbd>M</kbd></button>
       </header>
-      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad zoomt, Ziehen verschiebt."></canvas></div>
+      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad oder zwei Finger zoomen, Ziehen verschiebt."></canvas></div>
       <ul id="layers"></ul>
     </section>
 
@@ -102,41 +146,135 @@
         <h1>Der Berg ist weg.</h1>
         <span id="replayText"></span>
         <button id="replayAgain" type="button">Noch mal abspielen</button>
+        <button id="replayNew" type="button">Neues Spiel</button>
         <button class="close" type="button">Schließen <kbd>Esc</kbd></button>
       </header>
       <div class="fill"><canvas id="replayMap" aria-label="Zeitraffer: der Berg wird abgetragen"></canvas></div>
       <footer><span id="replayClock"></span><i id="replayBar"></i><span id="replayShare"></span></footer>
     </section>
 
+    <section id="orbital" class="screen" aria-label="Orbitalschlag" hidden>
+      <header>
+        <h1>Orbitalschlag</h1>
+        <span id="aimState" role="status"></span>
+        <button class="close" type="button">Schließen <kbd>1</kbd></button>
+      </header>
+      <div class="fill"><canvas id="aimMap" aria-label="Karte zum Zielen. Klicken setzt das Ziel, das Mausrad dreht den Strahl."></canvas></div>
+      <footer>
+        <label for="aimAngle">Winkel</label><input id="aimAngle" type="range" step="1" value="0"><b id="aimDegrees"></b>
+        <span id="aimHits"></span>
+        <button id="aimFire" type="button">Feuern <kbd>Leertaste</kbd></button>
+      </footer>
+      <p class="keyOnly">Klicken oder A und D setzen das Ziel, Mausrad oder W und S drehen den Strahl.</p>
+      <p class="tapOnly">Tippt auf die Karte, um zu zielen. Der Regler dreht den Strahl.</p>
+    </section>
+
+    <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
+      <header>
+        <h1 id="voteTitle">Neues Spiel</h1>
+        <button id="voteInvite" class="invite" type="button">Einladen</button>
+        <button id="voteCancel" type="button">Für alle abbrechen</button>
+        <a id="voteLeave" class="leave" href="/">Verlassen</a>
+      </header>
+      <ul id="lobby" aria-label="Wer dabei ist"></ul>
+      <div id="voteCount" aria-hidden="true"></div>
+      <div id="mapChoice" role="group" aria-label="Eure Stimme für die Größe des Bergs"></div>
+      <footer>
+        <p id="voteInfo"></p>
+        <span id="voteState" role="status"></span>
+        <button id="voteStart" type="button">Nicht länger warten</button>
+      </footer>
+    </section>
+
+    <section id="editor" class="screen" aria-label="Balancing-Editor" hidden>
+      <header>
+        <h1>Balancing</h1>
+        <span id="tuneState" role="status"></span>
+        <button id="tuneDefaults" type="button">Alles auf Standard</button>
+        <button id="tuneCopy" type="button">Änderungen kopieren</button>
+        <button id="tuneDiscard" type="button">Verwerfen</button>
+        <button id="tuneApply" type="button">Übernehmen</button>
+        <button class="close" type="button">Schließen <kbd>B</kbd></button>
+      </header>
+      <nav id="tuneTabs" aria-label="Bereiche"></nav>
+      <div id="tuneBody">
+        <div id="tunePage"></div>
+        <aside id="tuneRun" aria-label="Idealer Lauf">
+          <h2>Idealer Lauf</h2>
+          <div><b id="tuneTime"></b> <small id="tuneBefore"></small></div>
+          <canvas id="tuneCurve" aria-label="Geld pro Sekunde über den idealen Lauf"></canvas>
+          <p id="tuneLegend" hidden><i></i>Entwurf <i></i>jetzt</p>
+          <dl id="tuneFacts"></dl>
+          <h2>Annahmen</h2>
+          <span>Spieler</span><div id="tunePlayers" role="group" aria-label="Spieler"></div>
+          <span>Karte</span><div id="tuneMaps" role="group" aria-label="Karte"></div>
+          <label for="tunePace">Zeit, in der ihr wirklich abbaut: <b id="tunePaceText"></b></label><input id="tunePace" type="range" min="20" max="100" step="5">
+        </aside>
+      </div>
+      <div id="tuneRange" role="status" hidden></div>
+      <footer><span id="tuneHelp"></span><button id="tuneReset" type="button" hidden>Auf Standard</button></footer>
+    </section>
+
     <section id="menu" aria-label="Menü" hidden>
       <div>
         <h1>Menü</h1>
         <button class="close" type="button">Weiterspielen <kbd>Esc</kbd></button>
+        <div id="lobbyBox">
+          <div>Lobby <b id="lobbyCode"></b><span id="address"></span></div>
+          <button class="invite" type="button">Einladen</button>
+          <ul id="crowd" aria-label="Wer mitspielt"></ul>
+        </div>
+        <div id="names"><label for="nameInput1">Name</label><input id="nameInput1" type="text" autocomplete="off"><input id="nameInput2" type="text" autocomplete="off" aria-label="Name des zweiten Spielers" hidden></div>
         <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
-        <button id="reset" type="button">Für alle neu starten</button>
-        <table>
+        <button id="newGameButton" type="button">Neues Spiel</button>
+        <button id="incomeButton" class="tapOnly" type="button" aria-expanded="false" aria-controls="incomeScreen">Einnahmen</button>
+        <button id="noteButton" class="tapOnly" type="button">Entwicklernotiz</button>
+        <button id="fullButton" class="tapOnly" type="button" aria-pressed="false" hidden>Vollbild</button>
+        <button id="editorButton" type="button">Balancing-Editor <kbd>B</kbd></button>
+        <a class="leave" href="/">Lobby verlassen</a>
+        <ul id="tapHelp" class="tapOnly">
+          <li><b>Linker Daumen</b> Ziehen bewegt euch und baut ab. Nach unten gräbt, nach oben springt, klettert und fliegt mit dem Jetpack.</li>
+          <li><b>Rechter Daumen</b> Hier liegt der Laserbohrer, sobald ihr ihn habt. Halten brennt, der Stick zielt.</li>
+          <li><b>Karte</b> Tippt auf den kleinen Berg. Zwei Finger zoomen.</li>
+        </ul>
+        <table class="keyOnly">
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
+            <tr><th scope="row">Laserbohrer halten</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
+            <tr><th scope="row">Orbitalschlag</th><td colspan="2">1</td></tr>
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
             <tr><th scope="row">Im Skilltree wählen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
             <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
+            <tr><th scope="row">Balancing-Editor</th><td colspan="2">B</td></tr>
+            <tr><th scope="row">Chat</th><td colspan="2">T</td></tr>
+            <tr><th scope="row">Entwicklernotiz</th><td colspan="2">N</td></tr>
           </tbody>
         </table>
-        <ul id="crowd" aria-label="Wer mitspielt"></ul>
-        <p id="invite">Mitspielen im selben Netzwerk: <b id="address"></b></p>
       </div>
     </section>
+
+    <div id="look" role="dialog" aria-label="Name und Farbe" hidden>
+      <label for="lookName">Name</label>
+      <input id="lookName" type="text" autocomplete="off">
+      <span>Farbe</span>
+      <div id="lookColors" role="group" aria-label="Farbe"></div>
+      <button id="lookDone" type="button">Fertig</button>
+    </div>
 
     <p id="notice" role="status">Verbinde mit dem Server …</p>
   </main>
 
+  <script src="dom.js"></script>
   <script src="config.js"></script>
+  <script src="tuning.js"></script>
   <script src="mountain.js"></script>
   <script src="protocol.js"></script>
+  <script src="model.js"></script>
+  <script src="editor.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
