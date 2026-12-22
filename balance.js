@@ -44,7 +44,7 @@ const MODEL = createModel();
 
   /* ---------- Upgrade table ---------- */
 
-  const formula = u => u.kind === 'mul' ? `${num(u.from, 3)} × ${num(u.step, 3)} ^ Stufe` : `${num(u.from, 3)} ${u.step < 0 ? '−' : '+'} ${num(Math.abs(u.step), 3)} × Stufe`;
+  const formula = u => u.kind === 'fib' ? `${num(u.from, 3)} + ${num(u.step, 3)} × Fibonacci` : u.kind === 'mul' ? `${num(u.from, 3)} × ${num(u.step, 3)} ^ Stufe` : `${num(u.from, 3)} ${u.step < 0 ? '−' : '+'} ${num(Math.abs(u.step), 3)} × Stufe`;
 
   const inputs = [];
   function buildUpgrades() {

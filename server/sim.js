@@ -528,16 +528,22 @@ module.exports = function createGame(saved) {
   /* ---------- Saving ---------- */
 
   function save() {
-    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 2, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 3, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
   }
 
   // Saves without "levels: 2" are from when there were more, smaller levels. This many of each:
   const FORMER = { hitDamage: 40, toolPower: 7, hitRate: 14, splash: 10, laser: 5, orbital: 5, moveSpeed: 12, jumpHeight: 8, reach: 4, jetpack: 4, jetTank: 8, jetCharge: 8,
-    valueMult: 40, luck: 10, shopAnywhere: 1, teamBonus: 9, droneCount: 150, dronePower: 18, droneSpeed: 12, droneSense: 5 };
+    valueMult: 40, luck: 10, shopAnywhere: 1, teamBonus: 9, dronePower: 18, droneSpeed: 12, droneSense: 5 };
   // Then the level that is worth about the same, but nothing somebody has bought gets lost
   function savedLevel(d, u) {
     const l = d.level[u.id] | 0;
-    return clamp(d.levels === 2 || !l ? l : Math.max(1, Math.round(l / FORMER[u.id] * u.max)), 0, u.max);
+    if (u.id === 'droneCount' && l && !(d.levels >= 3)) {   // before "levels: 3" each level had 15 drones, and one before "levels: 2"
+      const had = d.levels === 2 ? l * 15 : l;
+      let same = 1;
+      while (same < u.max && u.value(same) < had) same++;
+      return same;
+    }
+    return clamp(d.levels >= 2 || !l ? l : Math.max(1, Math.round(l / FORMER[u.id] * u.max)), 0, u.max);
   }
 
   function load(d) {

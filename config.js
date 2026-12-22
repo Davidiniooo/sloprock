@@ -223,6 +223,7 @@ function orbitalCells({ W, H }, x, y, angle, width) {
      add     from + step * level
      mul     from * step ^ level
      unlock  like add, but 0 on level 0
+     fib     from + step * 1, 2, 3, 5, 8, 13 ... (Fibonacci), nothing added on level 0
    show(value, level) is its text.
    Few levels with a big effect each, and a price that is several times that of the level before: one
    saves up for something instead of buying all the time. The editor (key B) shows what the prices lead to.
@@ -291,7 +292,7 @@ const UPGRADES = [
 
   // Automation
   { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen tragen den Berg selbstständig von oben ab.',
-    kind: 'add', from: 0, step: 15, show: v => num(v),            max: 10, cost: 2000, growth: 3,
+    kind: 'fib', from: 0, step: 1, show: v => num(v),             max: 11, cost: 100, growth: 2.2,
     needs: ['hitDamage', 2], at: [3, 3], icon: 'M7 11h10v6H7zM12 11V7M3 7h18M9.5 17v3M14.5 17v3' },
   { id: 'dronePower', group: 'Automatisierung', name: 'Drohnenkraft',   info: 'Drohnenschaden als Anteil eures Schlagschadens.',
     kind: 'add', from: 0.2, step: 0.3, show: pct,                    max: 6, cost: 80000, growth: 3,
@@ -304,10 +305,17 @@ const UPGRADES = [
     needs: ['droneCount', 1], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
 ];
 
+// 0, 1, 2, 3, 5, 8, 13 ...
+function fibonacci(l) {
+  let now = 0, next = 1;
+  for (let n = 0; n < l; n++) [now, next] = [next, n ? now + next : 2];
+  return now;
+}
 const KINDS = {
   add: (u, l) => u.from + u.step * l,
   mul: (u, l) => u.from * u.step ** l,
   unlock: (u, l) => l && u.from + u.step * l,
+  fib: (u, l) => u.from + u.step * fibonacci(l),
 };
 const upgradeValue = (u, l) => Math.min(u.limit ?? Infinity, KINDS[u.kind](u, l));
 for (const u of UPGRADES) u.value = l => upgradeValue(u, l);

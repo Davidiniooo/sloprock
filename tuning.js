@@ -125,7 +125,7 @@ const TUNING = (() => {
     add('world', `MAPS.${m.id}.scale`, 'Größe', 'Breite und Höhe im Vergleich zu den Maßen unten. Doppelt so groß heißt viermal so viele Blöcke.', { unit: '×', min: 0.1, max: 8 });
   }
 
-  const KIND_NAMES = { add: 'plus', mul: 'mal', unlock: 'frei' };
+  const KIND_NAMES = { add: 'plus', mul: 'mal', unlock: 'frei', fib: 'Fibonacci' };
   // Smallest and largest value an upgrade may reach, so that the game still runs
   const REACH = {
     hitDamage: [0.001, 1e12], toolPower: [0.001, 1e15], hitRate: [0.1, 60], splash: [0, 10], laser: [0, 500], orbital: [1, 36000],
@@ -136,7 +136,7 @@ const TUNING = (() => {
     const p = `UPGRADES.${u.id}.`;
     add('upgrades', p + 'name', 'Name', '', text(24));
     add('upgrades', p + 'info', 'Beschreibung', 'Steht im Shop.', text(400));
-    add('upgrades', p + 'kind', 'Art', 'plus: Start + pro Stufe × Stufe. mal: Start × pro Stufe ^ Stufe. frei: wie plus, aber auf Stufe 0 gibt es nichts.', { type: 'choice', choices: Object.entries(KIND_NAMES) });
+    add('upgrades', p + 'kind', 'Art', 'plus: Start + pro Stufe × Stufe. mal: Start × pro Stufe ^ Stufe. frei: wie plus, aber auf Stufe 0 gibt es nichts. Fibonacci: Start + pro Stufe × 1, 2, 3, 5, 8, 13 und so weiter.', { type: 'choice', choices: Object.entries(KIND_NAMES) });
     const int = u.id === 'droneCount';   // there are only whole drones
     add('upgrades', p + 'from', 'Start', 'Wert auf Stufe 0 (bei „frei“ gedacht).', { min: -1e9, max: 1e12, int });
     add('upgrades', p + 'step', 'Pro Stufe', 'Kommt mit jeder Stufe dazu, oder wird mit jeder Stufe malgenommen.', { min: -1e9, max: 1e9, int });
