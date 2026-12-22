@@ -364,7 +364,7 @@ module.exports = function createGame(saved) {
       o.sum = noGain();
       o.shown = 0;
     }
-    if (part >= 1) orbital = null;
+    if (o.time >= C.orbitalCharge + C.orbitalBurn + C.orbitalHold) orbital = null;
   }
 
   function moveX(p, dx) {

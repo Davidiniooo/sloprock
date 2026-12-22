@@ -675,7 +675,7 @@
     const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
     const near = 1 - 0.6 * clamp((Math.abs(off) - sight) / 150, 0, 1), [qx, qy] = quake(power * near);
     drawView(cx + qx / s, cy + qy / s, left, width, s);
-    const hit = orbitalTime() - C.orbitalCharge;
+    const start = orbitalTime() - C.orbitalCharge, hit = start < C.orbitalBurn ? start : start - C.orbitalBurn;   // since it started, then since it reached the ground
     if (Math.abs(off) <= sight) drawGlow(left, width, C.orbitalColor, Math.min(1, power * 1.2));
     else {
       const from = off < 0 ? left : left + width, g = ctx.createLinearGradient(from, 0, from + (off < 0 ? 1 : -1) * width * 0.3, 0);
@@ -685,7 +685,7 @@
       ctx.fillStyle = g;
       ctx.fillRect(left, 0, width, vh);
     }
-    if (hit > 0 && hit < 0.4 && !calmMotion.matches) {   // the moment it starts
+    if (hit > 0 && hit < 0.4 && !calmMotion.matches) {   // both moments: a flash
       ctx.globalAlpha = 0.6 * near * (1 - hit / 0.4) ** 2;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(left, 0, width, vh);
@@ -1266,6 +1266,7 @@
   let orbital = null;                 // the one burning: { slot, x, y, angle, tick }
 
   const orbitalTime = () => drawnTime - orbital.tick / PROTOCOL.TICKS;
+  const orbitalEnd = () => C.orbitalCharge + C.orbitalBurn + C.orbitalHold;   // from here on it only fades
   const orbitalReady = () => S.orbital > 0 && !orbital && orbitalWait <= 0 && !won;
 
   /* After the Death Star: thin beams meet in one point above the mountain, from there the thick
@@ -1275,7 +1276,7 @@
     const { x, y, angle, width: wide } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle, wide), t = orbitalTime();
     if (t < 0) return;
     const charge = Math.min(1, t / C.orbitalCharge), part = clamp((t - C.orbitalCharge) / C.orbitalBurn, 0, 1);
-    const fade = 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1), flicker = 0.94 + Math.random() * 0.12;
+    const fade = 1 - clamp((t - orbitalEnd()) / C.orbitalFade, 0, 1), flicker = 0.94 + Math.random() * 0.12;
     const at = (along, side = 0) => [X(x + dx * along + dy * side), Y(y + dy * along - dx * side)];
     const line = (a, b, width, color, alpha) => {
       g.globalAlpha = alpha;
@@ -1300,13 +1301,21 @@
       line(start, tip, 0.9, C.orbitalColor, 0.5 * fade);
       line(start, tip, 0.3, '#ffffff', 0.9 * fade);
     }
-    const front = lerp(from, to, part);
+    const front = lerp(from, to, part), pool = clamp((t - C.orbitalCharge - C.orbitalBurn) / 0.5, 0, 1), tip = 1 - 0.45 * pool;
     if (part > 0) {
       line(at(from), at(front), wide * 1.5 * flicker * fade, C.orbitalColor, 0.25 * fade);
       line(at(from), at(front), wide * fade, C.orbitalColor, 0.85 * fade);
       line(at(from), at(front), wide * 0.45 * flicker * fade, '#ffffff', fade);
-      dot(front, wide * 0.85 * flicker, C.orbitalColor, 0.5 * fade);
-      dot(front, wide * 0.5 * flicker, '#ffffff', 0.95 * fade);
+      dot(front, wide * 0.85 * tip * flicker, C.orbitalColor, 0.5 * fade);
+      dot(front, wide * 0.5 * tip * flicker, '#ffffff', 0.95 * fade);
+    }
+    // On the ground it spreads to both sides
+    if (pool > 0) for (const [reach, height, color, alpha] of [[1.5, 0.07, C.orbitalColor, 0.5], [1.1, 0.03, '#ffffff', 0.8]]) {
+      g.globalAlpha = alpha * fade;
+      g.fillStyle = color;
+      g.beginPath();
+      g.ellipse(...at(front), wide * reach * ease(pool) * flicker * s, wide * height * flicker * s, 0, 0, 7);
+      g.fill();
     }
     dot(from, wide * (0.2 + 0.55 * charge) * flicker, C.orbitalColor, 0.6 * fade * charge);
     dot(from, wide * (0.1 + 0.3 * charge) * flicker, '#ffffff', fade * charge);
@@ -1318,20 +1327,21 @@
     const t = orbital ? orbitalTime() : -1;
     if (t < 0) return 0;
     if (t < C.orbitalCharge) return 0.2 * (t / C.orbitalCharge) ** 2;
-    return 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1);
+    if (t < C.orbitalCharge + C.orbitalBurn) return 0.75;
+    return 1 - clamp((t - orbitalEnd()) / C.orbitalFade, 0, 1);
   }
 
   function fireOrbital() {
     if (orbitalReady() && send({ t: 'orbital', p: 0, x: aim.x, y: aim.y, angle: aim.angle })) aim.fired = true;
   }
   function updateAim(dt) {
-    if (orbital && orbitalTime() > C.orbitalCharge + C.orbitalBurn + C.orbitalFade) {
+    if (orbital && orbitalTime() > orbitalEnd() + C.orbitalFade) {
       orbital = null;
       if (aim.fired && isOpen('orbital')) showWindow(null);   // seen how it hits, back to the game
       aim.fired = false;
     }
-    const burn = orbital ? (orbitalTime() - C.orbitalCharge) / C.orbitalBurn : 0;
-    if (burn > 0 && burn < 1) {   // rubble around the tip, if somebody here can see it
+    const burn = orbital && orbitalTime() < orbitalEnd() ? Math.min(1, (orbitalTime() - C.orbitalCharge) / C.orbitalBurn) : 0;
+    if (burn > 0) {   // rubble around the tip, if somebody here can see it
       const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
       if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * orbital.width, y, GROUND_TOP, 5);
     }

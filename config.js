@@ -43,6 +43,7 @@ const CONFIG = {
   orbitalTop: -6,         // row in which the thin beams meet
   orbitalCharge: 1.4,     // seconds until the beam starts
   orbitalBurn: 3,         // seconds from the sky to the ground
+  orbitalHold: 4,         // seconds it stays on the ground, only then the shaking stops
   orbitalFade: 1.5,
   orbitalColor: '#2bff5a',
   quake: 14,              // pixels the picture shakes at most (orbital strike, end of the game), 0 = never

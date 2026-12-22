@@ -55,6 +55,7 @@ const TUNING = (() => {
     ['orbitalTop', 'Orbitalschlag: Höhe des Brennpunkts', 'Zeile', -50, 0, 'Dort treffen sich die dünnen Strahlen. 0 = oberer Rand der Welt.'],
     ['orbitalCharge', 'Orbitalschlag: Aufladen', 's', 0, 20, 'Vom Feuern bis der Strahl losgeht.'],
     ['orbitalBurn', 'Orbitalschlag: Brenndauer', 's', 0.1, 60, 'Vom Himmel bis zum Boden.'],
+    ['orbitalHold', 'Orbitalschlag: Brennen am Boden', 's', 0, 30, 'So lange bleibt der Strahl nach dem Einschlag stehen und das Bild wackelt.'],
     ['orbitalFade', 'Orbitalschlag: Ausblenden', 's', 0.05, 10, 'Nur Anzeige.'],
   ]);
   CONFIG.laserRamp.forEach((_, i) => {
