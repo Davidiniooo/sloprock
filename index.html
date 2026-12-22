@@ -169,6 +169,37 @@
       </footer>
     </section>
 
+    <section id="editor" class="screen" aria-label="Balancing-Editor" hidden>
+      <header>
+        <h1>Balancing</h1>
+        <span id="tuneState" role="status"></span>
+        <button id="tuneDefaults" type="button">Alles auf Standard</button>
+        <button id="tuneCopy" type="button">Änderungen kopieren</button>
+        <button id="tuneDiscard" type="button">Verwerfen</button>
+        <button id="tuneApply" type="button">Übernehmen</button>
+        <button class="close" type="button">Schließen <kbd>B</kbd></button>
+      </header>
+      <nav id="tuneTabs" aria-label="Bereiche"></nav>
+      <div id="tuneBody">
+        <div id="tunePage"></div>
+        <aside id="tuneRun" aria-label="Idealer Lauf">
+          <h2>Idealer Lauf</h2>
+          <div><b id="tuneTime"></b> <small id="tuneBefore"></small></div>
+          <canvas id="tuneCurve" aria-label="Geld pro Sekunde über den idealen Lauf"></canvas>
+          <p id="tuneLegend" hidden><i></i>Entwurf <i></i>jetzt</p>
+          <input id="tuneStage" type="range" min="0" max="20" step="1" aria-label="Zeitpunkt im Lauf">
+          <dl id="tuneStageFacts"></dl>
+          <h2>Zusammen</h2>
+          <dl id="tuneFacts"></dl>
+          <h2>Annahmen</h2>
+          <span>Spieler</span><div id="tunePlayers" role="group" aria-label="Spieler"></div>
+          <span>Karte</span><div id="tuneMaps" role="group" aria-label="Karte"></div>
+          <label for="tunePace">Zeit, in der ihr wirklich abbaut: <b id="tunePaceText"></b></label><input id="tunePace" type="range" min="20" max="100" step="5">
+        </aside>
+      </div>
+      <footer><span id="tuneHelp"></span><button id="tuneReset" type="button" hidden>Auf Standard</button></footer>
+    </section>
+
     <section id="menu" aria-label="Menü" hidden>
       <div>
         <h1>Menü</h1>
@@ -177,6 +208,7 @@
         <button id="twoButton" type="button" aria-pressed="false">Zu zweit an diesem Gerät spielen</button>
         <button id="cheatButton" type="button" aria-pressed="false">Cheat-Modus einschalten</button>
         <button id="newGameButton" type="button">Neues Spiel</button>
+        <button id="editorButton" type="button">Balancing-Editor <kbd>B</kbd></button>
         <table>
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
           <tbody>
@@ -188,6 +220,7 @@
             <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
             <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
+            <tr><th scope="row">Balancing-Editor</th><td colspan="2">B</td></tr>
             <tr><th scope="row">Chat</th><td colspan="2">T</td></tr>
             <tr><th scope="row">Entwicklernotiz</th><td colspan="2">N</td></tr>
           </tbody>
@@ -201,8 +234,11 @@
   </main>
 
   <script src="config.js"></script>
+  <script src="tuning.js"></script>
   <script src="mountain.js"></script>
   <script src="protocol.js"></script>
+  <script src="model.js"></script>
+  <script src="editor.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

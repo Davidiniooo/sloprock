@@ -6,14 +6,15 @@
      HOST  address to listen on, default 0.0.0.0 = the whole network
      NOTES file for the developer notes (key N in the game), default dev-notes.md in the main folder.
            Next to it: the same with -plain in its name, only the texts
-     DATA  folder for the save and the lag log (lag.log, see monitor.js), default data/
+     DATA  folder for the save and the lag log (lag.log, see monitor.js), default data/.
+           tuning.json in it holds the values changed with the editor in the game
 
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names }   name { p, name }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   reset { map }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+     maxAll   tune { draft }   reset { map }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
    Messages to the browser: hello, building, map, places, names, state, orbital, income, replay, chat, note, notes,
-   notesChanged, stats, full (JSON) and the binary
+   notesChanged, tuning, tuned, stats, full (JSON) and the binary
    ones in protocol.js.
 
    There is no login: whoever reaches the port may play, cheat and restart the game. */
@@ -41,7 +42,7 @@ const MAX_BACKLOG = 16 * 1024 * 1024;   // bytes waiting for a slow connection b
 const MAX_CONNECTIONS = 32;
 
 // The same classic scripts as in the browser. They share their globals here, too.
-for (const file of ['config.js', 'mountain.js', 'protocol.js']) {
+for (const file of ['config.js', 'tuning.js', 'mountain.js', 'protocol.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: file });
 }
 const createGame = require('./sim.js');
@@ -53,11 +54,34 @@ const createNotes = require('./notes.js');
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 fs.mkdirSync(DATA, { recursive: true });
 
+// Values changed in the game with the editor (key B), see tuning.js
+const TUNED = path.join(DATA, 'tuning.json');
+function openTuning() {
+  if (!fs.existsSync(TUNED)) return;
+  try {
+    let changes = {};
+    for (const [key, value] of Object.entries(JSON.parse(fs.readFileSync(TUNED, 'utf8')))) {
+      const next = TUNING.merge(changes, { [key]: value });
+      if (next.error) console.warn(`${TUNED}: ${next.error}, ignored`);
+      else changes = next.changes;
+    }
+    const problem = TUNING.check(changes);
+    if (problem) throw new Error(problem);
+    TUNING.set(changes);
+    console.log(`${Object.keys(changes).length} changed values from ${TUNED}`);
+  } catch (error) {
+    const copy = path.join(DATA, `tuning-broken-${stamp()}.json`);
+    fs.renameSync(TUNED, copy);
+    console.warn(`Could not use the changed values (${error.message}), going on with config.js. Moved them to ${copy}`);
+  }
+}
+openTuning();
+
 function openGame() {
   if (!fs.existsSync(SAVE)) return createGame();
   try {
     const saved = JSON.parse(fs.readFileSync(SAVE, 'utf8'));
-    if (saved.seed !== CONFIG.seed || saved.size !== useMountain(saved.map).total) {
+    if (saved.seed !== CONFIG.seed || saved.size !== useMountain(saved.map).total || (saved.shape ?? MOUNTAIN.shape) !== MOUNTAIN.shape) {
       const copy = path.join(DATA, `save-old-mountain-${stamp()}.json`);
       fs.copyFileSync(SAVE, copy);
       console.warn(`The mountain has changed, only money and upgrades are kept. Old save: ${copy}`);
@@ -112,12 +136,13 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 
 // Only these files are served, nothing else in the folder
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-const FILES = ['index.html', 'style.css', 'config.js', 'mountain.js', 'protocol.js', 'game.js', 'balance.html', 'balance.js'];
+const FILES = ['index.html', 'style.css', 'config.js', 'tuning.js', 'mountain.js', 'protocol.js', 'editor.js', 'game.js', 'balance.html', 'balance.js', 'model.js', 'balance-worker.js'];
 
 // Changes with every version, so that open pages reload after an update
-const build = crypto.createHash('sha256');
-for (const file of FILES) build.update(fs.readFileSync(path.join(ROOT, file)));
-const BUILD = build.digest('hex').slice(0, 12);
+const hash = (...parts) => parts.reduce((h, part) => h.update(part), crypto.createHash('sha256')).digest('hex').slice(0, 12);
+const FILES_HASH = hash(...FILES.map(file => fs.readFileSync(path.join(ROOT, file))));
+const buildNow = () => hash(FILES_HASH, JSON.stringify(TUNING.live));
+let build = buildNow();
 
 const server = http.createServer((req, res) => {
   const send = (code, type, body) => {
@@ -130,7 +155,7 @@ const server = http.createServer((req, res) => {
   if (!FILES.includes(name)) return send(404, 'text/plain', 'Not found');
   fs.readFile(path.join(ROOT, name), (error, body) => {
     if (error) send(500, 'text/plain', 'Error');
-    else send(200, TYPES[path.extname(name)], body);
+    else send(200, TYPES[path.extname(name)], name === 'tuning.js' ? `${body}\nTUNING.set(${JSON.stringify(TUNING.live)});\n` : body);
   });
 });
 
@@ -142,7 +167,7 @@ function sameSite({ req }) {
   if (!origin) return true;
   try { return new URL(origin).host === host; } catch { return false; }
 }
-const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 16384, perMessageDeflate: false, verifyClient: sameSite });
+const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 65536, perMessageDeflate: false, verifyClient: sameSite });
 sockets.on('error', () => { /* the web server reports it, see the end */ });
 const connections = new Set();   // everybody who has joined: { ws, id, slots }
 
@@ -174,7 +199,7 @@ function join(ws, { id, two, names: wanted }) {
   me.names = Array.isArray(wanted) ? wanted.slice(0, 2) : [];
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
-  send(ws, { t: 'hello', build: BUILD, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names });
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names });
   ws.send(game.world());
   connections.add(me);
   sendNames();
@@ -254,7 +279,7 @@ function takeNote(me, raw) {
   const facts = [
     `Spielzeit ${clock(Math.floor(s.playTime))}`, `${num(game.mined / MOUNTAIN.total * 100, 2)} % abgetragen`, `Geld ${short(s.money)}`,
     `Position ${Math.floor(p.x)}/${Math.floor(p.y)}`, `${game.count()} Spieler`, `${s.level.droneCount} Drohnen`, TOOLS[s.level.toolPower].name,
-    monitor.latest(me.slots[0]), s.cheat ? 'Cheat-Modus' : '', `Version ${BUILD}`,
+    monitor.latest(me.slots[0]), s.cheat ? 'Cheat-Modus' : '', `Version ${build}`,
   ].filter(Boolean).join(' · ');
   noteJob(me, async () => await notes.add({ head, text, facts }) ? null : 'Die Datei mit den Notizen ist voll.');
 }
@@ -262,6 +287,31 @@ function takeNote(me, raw) {
 function changeNote(me, id, text) {
   if (typeof id !== 'string' || text === '') return;
   noteJob(me, async () => await notes.change(id, text) ? null : 'Diese Notiz wurde inzwischen geändert oder gelöscht.');
+}
+
+/* ---------- Values of config.js, changed in the game ---------- */
+
+// draft = { path: value }, null = back to what config.js says. Everybody loads the page again afterwards.
+function tune(me, draft) {
+  const answer = error => send(me.ws, { t: 'tuning', error });
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return;
+  if (!mayWrite(me, 'tune')) { answer('Nicht so schnell, bitte gleich noch mal.'); return; }
+  const { changes, error } = TUNING.merge(TUNING.live, draft), problem = error || TUNING.check(changes);
+  if (problem) { answer(problem); return; }
+  try {
+    fs.writeFileSync(TUNED + '.tmp', JSON.stringify(changes, null, 2));
+    fs.renameSync(TUNED + '.tmp', TUNED);
+  } catch (e) {
+    console.error(`Could not save the values: ${e.message}`);
+    answer('Der Server konnte die Werte nicht speichern.');
+    return;
+  }
+  const saved = game.save();
+  TUNING.set(changes);
+  if (!game.retune(saved)) fs.writeFileSync(path.join(DATA, `save-old-mountain-${stamp()}.json`), JSON.stringify(saved));
+  unsaved = true;
+  build = buildNow();
+  broadcast(JSON.stringify({ t: 'tuned', build }));
 }
 
 const STATS = ['fps', 'frame', 'gap', 'ping'];
@@ -289,6 +339,7 @@ const HANDLERS = {
   buy(me, { p, id }) { if (me.slots[p] !== undefined && game.buy(me.slots[p], id)) sendState(); },
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
+  tune(me, { draft }) { tune(me, draft); },
   orbital(me, { p, x, y, angle }) {
     const shot = me.slots[p] === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
     if (!shot) return;

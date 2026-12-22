@@ -27,7 +27,7 @@ const { mountainShape, useMountain } = (() => {
   }
 
   /* Size of the world and height of the mountain in each column. The numbers in CONFIG are those
-     of scale 1. The space for the shop on the left stays the same on every map. */
+     of scale 1. shape in the result of createMountain tells two outlines apart. The space for the shop on the left stays the same on every map. */
   function mountainShape({ scale }) {
     const left = C.mountainLeft, right = left + Math.round((C.mountainRight - left) * scale);
     const peakX = left + Math.round((C.mountainPeakX - left) * scale);
@@ -90,14 +90,19 @@ const { mountainShape, useMountain } = (() => {
         for (const n of [x > 0 ? j - 1 : -1, x < W - 1 ? j + 1 : -1, j - W, j + W]) if (nests[n]) { nests[n] = 0; nest.push(n); }
       }
     }
-    return { id: map.id, scale, W, H, hash, origin, ore, snow, total };
+    return { id: map.id, scale, seed: C.seed, shape: heights.reduce((sum, h) => Math.imul(sum, 31) + h | 0, W), W, H, hash, origin, ore, snow, total };
   }
 
-  const built = new Map();   // the largest one takes a moment, so each is built only once
+  // The largest one takes a moment, so each is built only once, as long as no number behind it changes
+  const built = new Map();
   function useMountain(id) {
-    const map = mapOf(id);
-    if (!built.has(map.id)) built.set(map.id, createMountain(map));
-    return MOUNTAIN = built.get(map.id);
+    const map = mapOf(id), key = JSON.stringify([map.id, map.scale, C.seed, C.worldWidth, C.worldHeight, C.mountainLeft,
+      C.mountainRight, C.mountainPeakX, C.mountainPeak, C.snowLine, LAYERS.map(l => l.depth), ORES.map(o => o.chance)]);
+    if (!built.has(key)) {
+      if (built.size > 5) built.delete(built.keys().next().value);
+      built.set(key, createMountain(map));
+    }
+    return MOUNTAIN = built.get(key);
   }
   return { mountainShape, useMountain };
 })();

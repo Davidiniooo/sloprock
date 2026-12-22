@@ -117,7 +117,7 @@
     sendKeys();
   }
   addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || isOpen('menu') || isOpen('newGame') || typing()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || ['menu', 'newGame', 'editor'].some(isOpen) || typing()) return;
     KEYMAPS.forEach((keys, i) => {
       const k = keys[e.code], p = playerOf(i);
       if (!k) return;
@@ -206,6 +206,7 @@
       setPlaces(m.slots);
       showHistory(m.chat);
       restartLag();
+      if (editor.wasOpen && !editorOpen) showWindow('editor');   // the page was loaded again because of new values
     },
     building() { showNotice('Der Berg wird aufgebaut …'); },
     map(m) {
@@ -245,6 +246,8 @@
     notes(m) { noteList = m.list; drawNotes(); },
     notesChanged() { if (isOpen('notesScreen')) send({ t: 'notes' }); },
     stats(m) { answerLag(m); },
+    tuning(m) { editor.answer(m); },
+    tuned(m) { if (m.build !== build) location.reload(); },   // new values: everything is set up again with them
   };
 
   /* ---------- Snapshots: played back a moment later, positions in between are interpolated ---------- */
@@ -1285,7 +1288,7 @@
       const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, el);
       const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
       svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }, picture);
-      for (const [tag, text] of [['b', m.name], ['span', `${m.blocks === totalBlocks ? '' : 'rund '}${m.blocks.toLocaleString('de-DE')} Blöcke`], ['span', m.info]]) {
+      for (const [tag, text] of [['b', m.name], ['span', `${heights.reduce((a, v) => a + v, 0).toLocaleString('de-DE')} Blöcke`], ['span', m.info]]) {
         const part = document.createElement(tag);
         part.textContent = text;
         el.append(part);
@@ -1557,7 +1560,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1567,6 +1570,8 @@
     }
     if (['menu', 'orbital', 'newGame'].includes(id)) releaseKeys();
     if (id === 'newGame') chooseMap(MOUNTAIN.id);
+    if (id === 'editor') { releaseKeys(); if (!editorOpen) editor.opened(); } else if (editorOpen) editor.closed();
+    editorOpen = id === 'editor';
     if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
     if (id === 'incomeScreen') send({ t: 'income' });
     if (id === 'notesScreen') openNotes();
@@ -1574,6 +1579,7 @@
     else if (document.activeElement === $('noteText')) $('noteText').blur();
     if (id) updatePanel();
   }
+  let editorOpen = false;
   const toggleWindow = id => showWindow(isOpen(id) ? null : id);
 
   // Opens the shop for p, or for the first player if there is no second one.
@@ -1612,6 +1618,8 @@
     // Esc closes whatever is open, otherwise it opens the menu
     if (e.code === 'Escape') showWindow(Object.keys(WINDOWS).some(isOpen) ? null : 'menu');
     if (isOpen('menu') || isOpen('newGame')) return;
+    if (e.code === 'KeyB') toggleWindow('editor');
+    if (isOpen('editor')) return;
     if (e.code === 'Digit1' || e.code === 'Numpad1') toggleWindow('orbital');
     if (e.code === 'KeyE') toggleShop(players[0]);
     if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
@@ -1636,10 +1644,10 @@
   /* ---------- Chat ---------- */
 
   const chatInput = $('chatInput');
-  const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range' && !document.activeElement.closest('[hidden]');
+  const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range' && !document.activeElement.closest('[hidden]');
 
   function openChat() {
-    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen', 'orbital', 'newGame'].some(isOpen)) showWindow(null);   // they would cover it
+    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen', 'orbital', 'newGame', 'editor'].some(isOpen)) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
     $('chatButton').hidden = true;
@@ -1815,18 +1823,20 @@
     li.append(part('p', 'text', note.text), part('p', 'facts', note.facts), row);
     return li;
   }
-  // Only the texts, as in the plain file. The modern way to copy only exists with https or on localhost.
-  async function copyNotes() {
-    const text = noteList.map(n => n.text).filter(Boolean).join('\n\n');
-    let done = false;
-    try { await navigator.clipboard.writeText(text); done = true; } catch {
+  // The modern way to copy only exists with https or on localhost
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {
       const area = document.createElement('textarea');
       area.value = text;
       document.body.append(area);
       area.select();
-      done = document.execCommand('copy');
+      const done = document.execCommand('copy');
       area.remove();
+      return done;
     }
+  }
+  async function copyNotes() {
+    const done = await copyText(noteList.map(n => n.text).filter(Boolean).join('\n\n'));
     setText($('notesState'), done ? 'Text kopiert' : 'Kopieren hat nicht geklappt.');
   }
   $('notesAll').addEventListener('click', () => showWindow('notesScreen'));
@@ -1961,6 +1971,11 @@
     $('win').hidden = false;
     $('win').classList.toggle('late', finale.time === 0);
   }
+
+  /* ---------- Values of config.js (editor.js) ---------- */
+
+  const editor = createEditor({ send, copy: copyText, players: () => people.filter(p => p.active).length });
+  $('editorButton').addEventListener('click', () => showWindow('editor'));
 
   /* ---------- Main loop ---------- */
 

@@ -109,9 +109,9 @@ module.exports = function createGame(saved) {
       s.cur = zeros();
       s.time = 0;
       if (s.rows.length < C.historyMax + (s.merge ? 0 : 1)) continue;
-      if (!s.merge) { s.rows.shift(); continue; }
+      if (!s.merge) { s.rows.splice(0, s.rows.length - C.historyMax); continue; }
       const half = [];
-      for (let i = 0; i < s.rows.length; i += 2) half.push(s.rows[i].map((v, k) => v + s.rows[i + 1][k]));
+      for (let i = 0; i < s.rows.length; i += 2) half.push(s.rows[i].map((v, k) => v + (s.rows[i + 1]?.[k] || 0)));
       s.rows = half;
       s.step *= 2;
     }
@@ -480,7 +480,7 @@ module.exports = function createGame(saved) {
   function save() {
     const gone = Buffer.alloc(Math.ceil(W * H / 8));
     for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
-    return { seed: C.seed, map: MOUNTAIN.id, size: totalBlocks, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
   }
 
   function load(d) {
@@ -489,7 +489,7 @@ module.exports = function createGame(saved) {
     money = +d.money || 0;
     playTime = +d.playTime || 0;
     // If the saved mountain does not fit any more, only money and upgrades survive.
-    const fitsMountain = d.seed === C.seed && d.size === totalBlocks;
+    const fitsMountain = d.seed === C.seed && d.size === totalBlocks && (d.shape === undefined || d.shape === MOUNTAIN.shape);
     if (fitsMountain) {
       const gone = Buffer.from(d.gone, 'base64');
       for (let i = 0; i < W * H; i++) if (origin[i] && gone[i >> 3] & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
@@ -500,15 +500,35 @@ module.exports = function createGame(saved) {
       }
     }
     if (fitsMountain && d.trail && d.trail.step > 0 && Array.isArray(d.trail.points)) Object.assign(trail, d.trail);
-    else trail.from = playTime;
+    else Object.assign(trail, { from: playTime, step: C.trailStep, points: [] });
     const fits = r => Array.isArray(r) && r.length === SOURCES.length && r.every(Number.isFinite);
     for (const [key, s] of Object.entries(income)) {
       const old = d.income && d.income[key];
-      if (old && old.step > 0 && old.time >= 0 && fits(old.cur) && Array.isArray(old.rows) && old.rows.every(fits)) {
+      if (old && old.step > 0 && (s.merge || old.step === C.historyStep) && old.time >= 0 && fits(old.cur) && Array.isArray(old.rows) && old.rows.every(fits)) {
         Object.assign(s, { step: old.step, time: old.time, cur: old.cur, rows: old.rows });
       }
     }
     won = minedBlocks === totalBlocks;
+    return fitsMountain;
+  }
+
+  /* The values of config.js have changed (tuning.js). saved = what save() returned before that.
+     Returns whether the mountain is still the same one. */
+  function retune(saved) {
+    const cheating = cheat;
+    Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
+    const fits = load(JSON.parse(JSON.stringify(saved)));
+    cheat = cheating;
+    refreshStats();
+    drones.length = 0;   // they all start again from the players
+    syncDrones();
+    orbital = null;
+    orbitalWait = clamp(orbitalWait, 0, S.orbital);
+    strikes = [];
+    changes = new Map();
+    for (const old of known.values()) if (!fits) { old.x = C.spawnX + 2; old.y = H - HH - EPS; }
+    for (const p of players) if (!fits) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active });
+    return fits;
   }
 
   // map = id in MAPS, without one the same mountain again
@@ -569,7 +589,7 @@ module.exports = function createGame(saved) {
   }
 
   return {
-    join, leave, setKeys, buy, maxAll, reset, step, snapshot, save,
+    join, leave, retune, setKeys, buy, maxAll, reset, step, snapshot, save,
     setCheat(on) { cheat = on; },
     count: () => present().length,
     world,
