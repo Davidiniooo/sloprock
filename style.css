@@ -524,7 +524,7 @@ body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
 }
 #stick i { position: absolute; inset: 31px; border-radius: 50%; background: rgba(22, 36, 47, .4); }
 #stick.held i { background: var(--ink); }
-#pad button {
+#fireButton {
   position: absolute;
   right: calc(var(--r) + 6px);
   bottom: calc(var(--b) + 16px);
@@ -540,8 +540,7 @@ body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
   color: var(--ink);
   touch-action: none;
 }
-#pad #fireButton { right: calc(var(--r) + 74px); bottom: calc(var(--b) + 82px); width: 68px; height: 68px; }
-#pad button.held { background: var(--ink); color: #fff; }
+#fireButton.held { background: var(--ink); color: #fff; }
 #pad svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .finale #pad { opacity: 0; pointer-events: none; }
 

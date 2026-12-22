@@ -161,7 +161,7 @@
   });
   addEventListener('blur', () => { aim.keys.clear(); releaseKeys(); });
 
-  /* ---------- Touch: a stick for the left thumb, buttons for the right one ----------
+  /* ---------- Touch: a stick for the left thumb, the laser for the right one ----------
 
      The layout for fingers (class "touch" on the body) comes on phones and tablets, and anywhere else
      with the first touch. The keys for walking switch it off again. */
@@ -193,14 +193,10 @@
     if ([...stickKeys].join() !== before) sendKeys();
     $('stick').firstElementChild.style.transform = `translate(${dx}px, ${dy}px)`;
   }
-  // The stick appears where the finger lands and follows when the finger leaves it, so that turning back is quick
+  // The stick appears where the finger lands and stays there until it is lifted. Only the knob follows, as far as the edge.
   function dragStick(e) {
     if (e.pointerId !== stick.id) return;
     const dx = e.clientX - stick.x, dy = e.clientY - stick.y, far = Math.max(1, Math.hypot(dx, dy) / STICK);
-    stick.x += dx - dx / far;
-    stick.y += dy - dy / far;
-    $('stick').style.left = `${stick.x}px`;
-    $('stick').style.top = `${stick.y}px`;
     stickTo(dx / far, dy / far);
   }
   function dropStick() {
@@ -212,7 +208,7 @@
   function dropPad() {
     if (stick.id !== null) dropStick();
     padKeys.clear();
-    for (const id of ['jumpButton', 'fireButton']) $(id).classList.remove('held');
+    $('fireButton').classList.remove('held');
   }
   function buildPad() {
     const view = $('view');
@@ -221,22 +217,22 @@
       Object.assign(stick, { id: e.pointerId, x: e.clientX, y: e.clientY });
       view.setPointerCapture(e.pointerId);
       $('stick').classList.add('held');
+      $('stick').style.left = `${stick.x}px`;
+      $('stick').style.top = `${stick.y}px`;
       dragStick(e);
     }, true);
     view.addEventListener('pointermove', dragStick);
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) view.addEventListener(type, e => { if (e.pointerId === stick.id) dropStick(); });
 
-    for (const [id, key, upgrade] of [['jumpButton', 'up', 'jumpHeight'], ['fireButton', 'fire', 'laser']]) {
-      const el = $(id);
-      svg('path', { d: UPGRADES.find(u => u.id === upgrade).icon }, svg('svg', { viewBox: '0 0 24 24' }, el));
-      const set = on => {
-        el.classList.toggle('held', on);
-        if (on) { padKeys.add(key); playerOf(0).moved = true; } else padKeys.delete(key);
-        sendKeys();
-      };
-      el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(true); });
-      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, () => { if (padKeys.has(key)) set(false); });
-    }
+    const fire = $('fireButton');
+    svg('path', { d: UPGRADES.find(u => u.id === 'laser').icon }, svg('svg', { viewBox: '0 0 24 24' }, fire));
+    const setFire = on => {
+      fire.classList.toggle('held', on);
+      if (on) { padKeys.add('fire'); playerOf(0).moved = true; } else padKeys.delete('fire');
+      sendKeys();
+    };
+    fire.addEventListener('pointerdown', e => { e.preventDefault(); fire.setPointerCapture(e.pointerId); setFire(true); });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) fire.addEventListener(type, () => { if (padKeys.has('fire')) setFire(false); });
     // Browsers make clicks only for the first finger. While that one is on the stick, others press buttons, too.
     let pressed = null, clicked = null;
     addEventListener('pointerdown', e => {
