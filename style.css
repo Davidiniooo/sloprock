@@ -53,7 +53,8 @@ body {
 
 /* Top left: mountain and progress */
 #mountain { left: 12px; width: 264px; }
-.row { display: flex; align-items: center; justify-content: space-between; }
+#map { display: block; width: 100%; cursor: pointer; }
+.row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
 #progress { font-size: 20px; line-height: 1.2; }
 #intro { margin-top: 8px; font-size: 16px; }
 /* While the whole mountain is visible: what the colours mean */
@@ -544,7 +545,7 @@ button:disabled { opacity: .45; cursor: default; }
 /* ---------- Fingers instead of keys: phones and tablets (class "touch", see game.js) ---------- */
 
 body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
-.touch .keyOnly, .touch kbd, .touch #notesButton, .touch #dayClock, .touch #speed { display: none; }
+.touch .keyOnly, .touch kbd, .touch #mapButton, .touch #notesButton, .touch #dayClock, .touch #speed { display: none; }
 .touch {
   --l: max(10px, env(safe-area-inset-left));
   --r: max(10px, env(safe-area-inset-right));
@@ -606,9 +607,7 @@ body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
 .touch .hud { top: var(--t); padding: 8px 10px; }
 .touch #mountain { left: var(--l); width: 142px; }
 .touch #progress { font-size: 13px; white-space: nowrap; }
-.touch .row { display: grid; gap: 6px; }
-.touch #mapButton { justify-content: center; min-height: 40px; padding: 8px; background: var(--line); font-size: 15px; }
-.touch #mapButton[aria-pressed="true"] { background: var(--ink); }
+.touch .row { margin-top: 4px; }
 .touch #legend { display: none; }   /* would cover the mountain */
 .touch #intro { position: absolute; top: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 160px)); margin: 0; padding: 8px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); font-size: 14px; }
 .touch #wallet { right: var(--r); gap: 0; max-width: calc(100% - var(--l) - var(--r) - 150px); }

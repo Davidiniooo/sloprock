@@ -1216,7 +1216,8 @@
   /* ---------- Maps ---------- */
 
   const MAP_TOP = 5;
-  // The whole mountain, one pixel per block: for the overview and for aiming
+  const map = $('map'), mapCtx = map.getContext('2d');
+  // The whole mountain, one pixel per block: for the maps and the overview
   const mapLayer = document.createElement('canvas');
   const mapLayerCtx = mapLayer.getContext('2d');
 
@@ -1241,11 +1242,31 @@
   const paintWholeMap = () => paintAll(mapLayerCtx, i => !block[i]);
   // Everything whose size depends on the mountain
   function sizeMaps() {
-    for (const c of [mapLayer, replayLayer]) { c.width = W; c.height = H - MAP_TOP; }
+    for (const c of [map, mapLayer, replayLayer]) { c.width = W; c.height = H - MAP_TOP; }
     mapRows = H - MAP_TOP + 6;
     Object.assign(aim, { x: C.mountainLeft + (C.mountainPeakX - C.mountainLeft) * MOUNTAIN.scale, y: H * 0.6, angle: 0 });
     paintWholeMap();
   }
+  // The small map in the corner
+  function drawMap() {
+    mapCtx.clearRect(0, 0, W, H);
+    mapCtx.drawImage(mapLayer, 0, 0);
+    mapCtx.fillStyle = INK;
+    const shop = W / 52, z = W / 80;   // marker sizes, independent of the mountain size
+    mapCtx.fillRect(C.shopX - shop / 2, H - MAP_TOP - shop * 0.75, shop, shop * 0.75);
+    for (const d of drones) mapCtx.fillRect(d.x - z / 5, d.y - MAP_TOP - z / 5, z / 2.5, z / 2.5);
+    // Our own on top
+    for (const p of [...people.filter(q => !players.includes(q)), ...players]) {
+      if (!p.active) continue;
+      const w = W / 50, h = w * 1.2, x = clamp(p.x - w / 2, 0, W - w), y = p.y + HH - MAP_TOP - h;
+      mapCtx.fillStyle = INK;
+      mapCtx.fillRect(x - w * 0.14, y - w * 0.14, w * 1.28, h + w * 0.28);
+      mapCtx.fillStyle = p.color;
+      mapCtx.fillRect(x, y, w, h);
+    }
+    drawOrbital(mapCtx, x => x, y => y - MAP_TOP, 1);
+  }
+
   function fitCanvas(c) {
     const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -1918,6 +1939,7 @@
     updatePanel();
   }
   onClick($('mapButton'), () => showOverview(!overview));
+  $('mountain').addEventListener('click', e => { if (e.target === map || (touch && !e.target.closest('button'))) showOverview(!overview); });
   $('view').addEventListener('pointerdown', () => showWindow(null));
 
   addEventListener('keydown', e => {
@@ -2307,6 +2329,7 @@
     $('shopWay').hidden = near;
     setText($('shopWay'), wayToShop(p));
     setText($('mapCount'), `${whole(minedBlocks)} von ${whole(totalBlocks)} Blöcken`);
+    drawMap();
   }
 
   function updateMenu() {

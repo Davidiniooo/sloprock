@@ -28,9 +28,10 @@
     </div>
 
     <div id="mountain" class="hud">
+      <canvas id="map" aria-label="Übersicht über den Berg"></canvas>
       <div class="row">
         <div id="progress">0,00 % abgetragen</div>
-        <button id="mapButton" type="button" aria-label="Ganzer Berg" aria-pressed="false"><span class="tapOnly">Ganzer Berg</span><kbd>M</kbd></button>
+        <button id="mapButton" type="button" aria-label="Ganzer Berg" aria-pressed="false"><kbd>M</kbd></button>
       </div>
       <div id="legend" hidden>
         <span id="mapCount"></span>
@@ -224,7 +225,7 @@
         <ul id="tapHelp" class="tapOnly">
           <li><b>Linker Daumen</b> Ziehen bewegt euch und baut ab. Nach unten gräbt, nach oben springt, klettert und fliegt mit dem Jetpack.</li>
           <li><b>Rechter Daumen</b> Hier liegt der Laserbohrer, sobald ihr ihn habt. Halten brennt, der Stick zielt.</li>
-          <li><b>Ganzer Berg</b> Der Knopf oben links zeigt alles auf einmal. Ihr spielt dabei weiter.</li>
+          <li><b>Ganzer Berg</b> Tippt auf den kleinen Berg, dann seht ihr alles auf einmal. Ihr spielt dabei weiter.</li>
         </ul>
         <table class="keyOnly">
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
