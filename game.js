@@ -46,7 +46,7 @@
   const level = {};
   const S = {};            // current value of every upgrade variable
   let money = 0, playTime = 0, rate = 0, won = false, cheat = false;
-  let orbitalWait = 0;     // seconds until the next orbital strike
+  let waits = {}, bombs = [];   // seconds until a weapon can be fired again, and until each player has the next dynamite
 
   function refreshStats() {
     for (const u of UPGRADES) S[u.id] = valueOf(u, level[u.id]);
@@ -69,7 +69,7 @@
   // Everybody in the game by slot. "players" are the ones at this browser: one, or two in split screen.
   const makePerson = slot => ({
     slot, color: PLAYERS[Math.max(0, slot)].color, active: false, moved: false,
-    x: C.spawnX + 2, y: H - HH, vy: 0, face: 1, aim: [1, 0], target: false, jet: false, fuel: 1, dry: false, swing: 0,
+    x: C.spawnX + 2, y: H - HH, vy: 0, face: 1, aim: [1, 0], target: false, jet: false, fuel: 1, dry: false, rush: 0, swing: 0,
     firing: false, burning: false, held: 0,   // laser drill: key held, hot enough to burn, seconds held
   });
   const people = PLAYERS.map((_, slot) => makePerson(slot));
@@ -102,8 +102,8 @@
   /* ---------- Keys ---------- */
 
   const KEYMAPS = [
-    { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy' },
-    { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy' },
+    { KeyA: 'left', KeyD: 'right', KeyW: 'up', KeyS: 'down', Space: 'buy', KeyQ: 'bomb' },
+    { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'buy', NumpadEnter: 'buy', Numpad0: 'buy', NumpadDecimal: 'bomb', ShiftRight: 'bomb' },
   ];
   // Outside the shop the key for buying fires the laser drill
   const KEYTAGS = ['W A S D', '↑ ← ↓ →'];
@@ -130,10 +130,14 @@
     KEYMAPS.forEach((keys, i) => {
       const k = keys[e.code], p = playerOf(i);
       if (!k) return;
+      if (k === 'bomb') {
+        if (!e.repeat && !isOpen('orbital') && !(isOpen('shop') && p === buyer)) dropDynamite(p);
+        return;
+      }
       if (isOpen('orbital')) {   // the keys aim now
         if (k === 'buy' && e.target.tagName === 'BUTTON') return;
         if (k !== 'buy') aim.keys.add(k);
-        else if (!e.repeat) fireOrbital();
+        else if (!e.repeat) fireArm();
         e.preventDefault();
         return;
       }
@@ -202,7 +206,7 @@
       if (build && build !== m.build) { location.reload(); return; }   // the server was updated
       build = m.build;
       changeMap(m.map);
-      orbital = m.orbital;
+      setShots(m.shots);
       address = m.address;
       queue.length = arrivals.length = 0;
       shift = null;
@@ -223,16 +227,16 @@
     building() { showNotice('Der Berg wird aufgebaut …'); },
     map(m) {
       changeMap(m.map);
-      orbital = null;
+      setShots([]);
       finale.time = Infinity;
       showNotice(null);
       restartLag();
     },
-    orbital(m) { orbital = m; },
+    shot(m) { addShot(m.shot); },
     places(m) { sentKeys.fill(0, m.slots.length); setPlaces(m.slots); },
     state(m) {
       Object.assign(level, m.level);
-      ({ money, rate, playTime, won, cheat, orbitalWait } = m);
+      ({ money, rate, playTime, won, cheat, waits, bombs } = m);
       refreshStats();
       if (won !== wasOver) {
         if (won && wasOver === false) startFinale();   // only for those who are there
@@ -268,7 +272,7 @@
   const arrivals = [];     // of the last second: server clock minus our clock when a snapshot came in
   let delay = DELAY_MIN + DELAY_SPARE;   // what this connection needs to run smoothly
   let shift = null;        // what is added to our clock to get the moment that is drawn
-  const drones = [];
+  const drones = [], moles = [];
   let drawnTime = 0;       // moment that is drawn, in the time of the server
 
   function receive(buffer) {
@@ -297,10 +301,12 @@
   }
   function apply(s, quiet) {
     for (const p of people) p.active = false;
-    for (const q of s.players) Object.assign(people[q.slot], { active: true, face: q.face, aim: q.aim, target: q.target, jet: q.jet, dry: q.dry, fuel: q.fuel, vy: q.vy, firing: q.firing, burning: q.burning });
+    for (const q of s.players) Object.assign(people[q.slot], { active: true, face: q.face, aim: q.aim, target: q.target, jet: q.jet, dry: q.dry, fuel: q.fuel, vy: q.vy, rush: q.rush, firing: q.firing, burning: q.burning });
     while (drones.length < s.drones.length) drones.push({ x: 0, y: 0, tx: -1, ty: -1, fire: 0 });
     drones.length = s.drones.length;
     s.drones.forEach((d, i) => { if (d.shot) Object.assign(drones[i], { tx: d.shotX, ty: d.shotY, fire: 1 }); });
+    while (moles.length < s.moles.length) moles.push({ x: 0, y: 0, tail: [] });
+    moles.length = s.moles.length;
     for (const t of s.strikes) {
       const x = t.i % W, y = t.i / W | 0;
       if (!t.laser) people[t.slot].swing = 1;
@@ -349,6 +355,7 @@
     };
     for (const p of from.players) move(people[p.slot], p, to.players.find(q => q.slot === p.slot));
     from.drones.forEach((d, i) => move(drones[i], d, to.drones[i]));
+    from.moles.forEach((m, i) => move(moles[i], m, to.moles[i]));
   }
 
   function updateLooks(dt) {
@@ -364,6 +371,12 @@
       }
     }
     for (const d of drones) d.fire = Math.max(0, d.fire - dt * 6);
+    for (const m of moles) {   // the body follows where the head has been
+      const last = m.tail[0];
+      if (last && Math.hypot(m.x - last.x, m.y - last.y) > 5) m.tail.length = 0;
+      if (!m.tail.length || Math.hypot(m.x - last.x, m.y - last.y) > 0.3) m.tail.unshift({ x: m.x, y: m.y });
+      m.tail.length = Math.min(m.tail.length, 9);
+    }
   }
 
   // Each level has its colour. The beam of the highest one also grows with its power.
@@ -670,9 +683,11 @@
   /* A view while an orbital strike comes down: everybody feels it, the closer the more. Where the beam
      is out of sight, the edge glows on that side. */
   function drawShaken(cx, cy, left, width, s) {
-    const power = orbitalPower();
+    const power = orbitalPower(), [jx, jy] = quake(shakeAt(cx));
+    cx += jx / s;
+    cy += jy / s;
     if (!power) { drawView(cx, cy, left, width, s); return; }
-    const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
+    const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle, orbital.size), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
     const near = 1 - 0.6 * clamp((Math.abs(off) - sight) / 150, 0, 1), [qx, qy] = quake(power * near);
     drawView(cx + qx / s, cy + qy / s, left, width, s);
     const start = orbitalTime() - C.orbitalCharge, hit = start < C.orbitalBurn ? start : start - C.orbitalBurn;   // since it started, then since it reached the ground
@@ -754,6 +769,7 @@
     }
 
     drawShop(ox, oy, s);
+    drawMortar(ox, oy, s);
 
     for (const a of people) for (const b of people) {
       if (a.slot >= b.slot || !near(a, b)) continue;
@@ -767,6 +783,7 @@
       ctx.setLineDash([]);
     }
 
+    for (const m of moles) drawMole(m, ox, oy, s);
     for (const d of drones) drawDrone(d, ox, oy, s);
     for (const b of bits) {
       const z = s * 0.16 * Math.min(1, b.life * 3);
@@ -774,10 +791,11 @@
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
     for (const p of people) if (p.active && p.firing) drawBeam(p, ox, oy, s);
-    drawOrbital(ctx, x => ox + x * s, y => oy + y * s, s);
+    drawShots(ctx, x => ox + x * s, y => oy + y * s, s);
     // Our own players last, so that nobody standing in the same place covers them
     for (const p of people) if (p.active && !players.includes(p)) drawPlayer(p, ox, oy, s);
     for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
+    for (const o of shots) if (o.kind === 'dynamite' && timeOf(o) >= 0) drawShot(ctx, x => ox + x * s, y => oy + y * s, s, o);   // not hidden by whoever put it there
 
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
@@ -838,6 +856,17 @@
       ctx.textAlign = 'center';
       ctx.font = `600 ${Math.round(s * 0.42)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
       ctx.fillText(tag, x, y - s * (S.jetpack > 0 && p.fuel < 1 ? 1.05 : 0.85));
+    }
+    if (p.rush > 0.02) {   // in a rush: a glow that beats faster and faster
+      const beat = 0.75 + 0.25 * Math.sin(performance.now() / (150 - 90 * p.rush));
+      ctx.fillStyle = p.color;
+      for (const r of [0.34, 0.18]) {
+        ctx.globalAlpha = 0.26 * p.rush * beat;
+        ctx.beginPath();
+        ctx.roundRect(x - (PW / 2 + r) * s, y - (HH + r) * s, (PW + 2 * r) * s, (PH + 2 * r) * s, s * (0.16 + r));
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
     ctx.save();
     ctx.translate(x, y);
@@ -1050,7 +1079,7 @@
       mapCtx.fillStyle = p.color;
       mapCtx.fillRect(x, y, w, h);
     }
-    drawOrbital(mapCtx, x => x, y => y - MAP_TOP, 1);
+    drawShots(mapCtx, x => x, y => y - MAP_TOP, 1);
   }
 
   // The same map in full size. mapView = zoom (1 = whole mountain) and centre in map pixels.
@@ -1128,11 +1157,11 @@
     g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
     g.fillText('Shop', Math.max(X(C.shopX), Math.min(ox, 0) + 18 * dpr), Y(H - 3.5) - 7 * dpr);   // not cut off on a large map
     const z = Math.max(0.8 * s, 3 * dpr);
-    for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
+    for (const d of [...drones, ...moles]) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
     const crowd = people.filter(p => p.active);
     for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
     if (crowd.length > 1) labelPlayers(g, crowd.map(p => ({ p, x: X(p.x), foot: Y(p.y + HH) })), s, w);
-    drawOrbital(g, X, Y, s);
+    drawShots(g, X, Y, s);
   }
   const markWidth = s => Math.max(PW * s, 9 * dpr);
   function markPlayer(g, x, foot, s, color) {
@@ -1258,22 +1287,283 @@
     });
   }
 
-  /* ---------- Orbital strike: aimed on a map (key 1), burns from the sky to the ground ---------- */
+  /* ---------- Arsenal: weapons that are aimed on a map (keys 1 to 7), dynamite and the shots of the machines ---------- */
 
   const aimMap = $('aimMap'), aimCtx = aimMap.getContext('2d');
   const AIM_SKY = 34;                 // rows of sky above the world, there the thin beams meet
-  const aim = { x: 0, y: 0, angle: 0, keys: new Set(), hold: 0, fired: false, view: null };
-  let orbital = null;                 // the one burning: { slot, x, y, angle, tick }
+  const aim = { kind: 'orbital', x: 0, y: 0, angle: 0, keys: new Set(), hold: 0, fired: null, view: null };
+  let shots = [];                     // under way, see arsenal.js
+  let orbital = null;                 // the orbital strike among them
+  const upgradeOf = id => UPGRADES.find(u => u.id === id);
 
   const orbitalTime = () => drawnTime - orbital.tick / PROTOCOL.TICKS;
   const orbitalEnd = () => C.orbitalCharge + C.orbitalBurn + C.orbitalHold;   // from here on it only fades
-  const orbitalReady = () => S.orbital > 0 && !orbital && orbitalWait <= 0 && !won;
+  const timeOf = o => drawnTime - o.tick / PROTOCOL.TICKS;
+  const flying = kind => shots.find(o => o.kind === kind);
+  const armReady = kind => S[kind] > 0 && !flying(kind) && !(waits[kind] > 0) && !won;
+  const FADE = 0.9;                   // seconds an explosion is still seen
+
+  function setShots(list) { shots = []; orbital = null; list.forEach(addShot); }
+  function addShot(o) {
+    shots.push({ ...o, seen: 0 });
+    if (o.slot === players[0].slot && isOpen('orbital') && o.kind === aim.kind) aim.fired = o.kind;
+    if (o.kind === 'orbital') orbital = shots[shots.length - 1];
+  }
+  const colorOf = kind => kind === 'orbital' ? C.orbitalColor : ARMS[kind].color;
+
+  // Where and when something explodes
+  function blastsOf(o) {
+    const at = ARMS[o.kind].delay;
+    if (o.kind === 'meteor') return o.spots;
+    return ['dynamite', 'bunker', 'mortar', 'frost'].includes(o.kind) ? [{ x: o.x, y: o.y, at }] : [];
+  }
+  function dropDynamite(p) { if (S.dynamite && p.active) send({ t: 'dynamite', p: players.indexOf(p) }); }
+
+  // How much the weapons apart from the orbital strike shake a view with its middle at x, 0 to 1
+  function shakeAt(x) {
+    let sum = 0;
+    for (const o of shots) {
+      if (o === orbital || !ARMS[o.kind].shake) continue;
+      const { shake, delay, time } = ARMS[o.kind], t = timeOf(o), near = at => 1 - clamp((Math.abs(at - x) - 25) / 120, 0, 0.9);
+      for (const b of blastsOf(o)) if (t >= b.at) sum += shake * Math.exp(-4 * (t - b.at)) * near(b.x);
+      if (['blackhole', 'saw', 'bolt'].includes(o.kind) && t > delay && t < ARSENAL.lasts(o)) sum += shake * near(o.kind === 'saw' ? (t - delay) / time * W : o.x);
+    }
+    return Math.min(1, sum);
+  }
+  function updateShots() {
+    for (const o of shots) {
+      if (o === orbital) continue;
+      const t = timeOf(o), blasts = blastsOf(o);
+      for (; o.seen < blasts.length && t >= blasts[o.seen].at; o.seen++) {   // rubble, if somebody here can see it
+        const b = blasts[o.seen];
+        if (players.some(p => p.active && Math.abs(p.x - b.x) < 45 && Math.abs(p.y - b.y) < 30)) for (let n = 0; n < 8; n++) burst(b.x + (Math.random() - 0.5) * o.size, b.y, n % 2 ? colorOf(o.kind) : GROUND_TOP, 2);
+      }
+    }
+    const old = shots.length;
+    shots = shots.filter(o => timeOf(o) < ARSENAL.lasts(o) + (o.kind === 'orbital' ? C.orbitalFade : FADE));
+    if (shots.length === old) return;
+    orbital = shots.find(o => o.kind === 'orbital') || null;
+    if (aim.fired && !flying(aim.fired)) {
+      if (isOpen('orbital') && aim.kind === aim.fired) showWindow(null);   // seen how it hits, back to the game
+      aim.fired = null;
+    }
+  }
+
+  // Everything under way, in the world or on a map. X and Y turn blocks into pixels, s = pixels per block.
+  function drawShots(g, X, Y, s) {
+    if (S.satellite) drawSatellites(g, X, Y, s);
+    for (const o of shots) if (o === orbital) drawOrbital(g, X, Y, s); else if (timeOf(o) >= 0 && !(g === ctx && o.kind === 'dynamite')) drawShot(g, X, Y, s, o);
+  }
+  function drawShot(g, X, Y, s, o) {
+    const a = ARMS[o.kind], t = timeOf(o), color = a.color, part = clamp(t / a.delay, 0, 1), end = ARSENAL.lasts(o), fade = 1 - clamp((t - end) / FADE, 0, 1);
+    const px = (v, least) => Math.max(v * s, least * dpr);
+    const dot = (x, y, r, tone, alpha) => {
+      g.globalAlpha = alpha;
+      g.fillStyle = tone;
+      g.beginPath();
+      g.arc(X(x), Y(y), Math.max(0, r), 0, 7);
+      g.fill();
+    };
+    const line = (points, width, tone, alpha) => {
+      g.globalAlpha = alpha;
+      g.strokeStyle = tone;
+      g.lineWidth = width;
+      g.beginPath();
+      for (const [x, y] of points) g.lineTo(X(x), Y(y));
+      g.stroke();
+    };
+    const blast = ({ x, y, at }) => {
+      const age = (t - at) / FADE;
+      if (age < 0 || age > 1) return;
+      const r = o.size * (1 - (1 - age) ** 3), left = 1 - age;
+      dot(x, y, px(r, 2), color, 0.45 * left);
+      dot(x, y, px(r * 0.6, 1), '#ffffff', 0.9 * left ** 2);
+      g.globalAlpha = left;
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = px(0.25 * left, 1);
+      g.beginPath();
+      g.arc(X(x), Y(y), px(r * 1.15, 2), 0, 7);
+      g.stroke();
+    };
+    // Something that flies from one point to another, with a tail. p = 0 to 1
+    const fly = (x0, y0, x1, y1, p, r, body) => {
+      const at = q => [lerp(x0, x1, q), lerp(y0, y1, q)], [x, y] = at(p);
+      line([at(Math.max(0, p - 0.16)), [x, y]], px(r * 1.5, 1.5), color, 0.4);
+      line([at(Math.max(0, p - 0.08)), [x, y]], px(r * 0.8, 1), '#ffffff', 0.8);
+      g.globalAlpha = 1;
+      g.fillStyle = body;
+      g.save();
+      g.translate(X(x), Y(y));
+      g.rotate(Math.atan2(y1 - y0, x1 - x0) + (o.kind === 'meteor' ? t * 5 : 0));
+      const w = px(r * 2, 3), h = px(r * (o.kind === 'meteor' ? 2 : 1), 2);
+      g.beginPath();
+      if (o.kind === 'meteor') [1, 0.82, 1.05, 0.86, 1.08, 0.8, 0.98].forEach((r, k) => g.lineTo(Math.cos(k * 0.9) * w * 0.55 * r, Math.sin(k * 0.9) * w * 0.55 * r));   // a rough stone
+      else g.roundRect(-w / 2, -h / 2, w, h, h * 0.3);
+      g.fill();
+      if (o.kind === 'meteor') {
+        g.fillStyle = '#52677a';
+        g.fillRect(-w * 0.25, -w * 0.1, w * 0.2, w * 0.2);
+        g.fillRect(w * 0.1, w * 0.1, w * 0.14, w * 0.14);
+      }
+      g.restore();
+    };
+    g.save();
+    g.lineCap = g.lineJoin = 'round';
+    if (o.kind === 'dynamite' && part < 1) {
+      const y = lerp(o.from ?? o.y, o.y, Math.min(1, t / 0.35) ** 2), blink = Math.sin(t * t * 22) > 0;
+      g.fillStyle = INK;
+      g.fillRect(X(o.x - 0.16), Y(y - 0.35), 0.32 * s, 0.7 * s);
+      g.fillStyle = people[o.slot]?.color || INK;
+      g.fillRect(X(o.x - 0.16), Y(y - 0.12), 0.32 * s, 0.24 * s);
+      dot(o.x, y - 0.35 - 0.3 * (1 - part), px(blink ? 0.17 : 0.09, 1), blink ? '#ffffff' : color, 1);
+    }
+    if (o.kind === 'bunker' && part < 1) fly(o.x - (o.y + 12) * 0.25, -12, o.x, o.y, part ** 1.6, 0.9, INK);
+    if (o.kind === 'frost' && part < 1) fly(o.x, -12, o.x, o.y, part ** 1.6, 0.8, '#ffffff');
+    if (o.kind === 'meteor') for (const b of o.spots) if (t > b.at - a.delay && t < b.at) fly(b.x + 26, b.y - 44, b.x, b.y, (t - b.at + a.delay) / a.delay, o.size * 0.35, INK);
+    if (o.kind === 'mortar' && part < 1) {
+      const from = [C.mortarX + 1.2, H - 2], top = Math.min(from[1], o.y) - 25;
+      const at = q => { const m = 1 - q; return [m * m * from[0] + 2 * m * q * (from[0] + o.x) / 2 + q * q * o.x, m * m * from[1] + 2 * m * q * (2 * top - (from[1] + o.y) / 2) + q * q * o.y]; };
+      line([0.08, 0.06, 0.04, 0.02, 0].map(b => at(Math.max(0, part - b))), px(0.25, 1), color, 0.6);
+      dot(...at(part), px(0.35, 1.5), INK, 1);
+    }
+    if (o.kind === 'frost' && part >= 1) {
+      const r = o.size * ease(clamp((t - a.delay) / 0.6, 0, 1));
+      dot(o.x, o.y, px(r, 2), color, 0.45 * fade);
+      for (let k = 0; k < 6; k++) {   // a snowflake
+        const [cx, cy] = [Math.cos(k * Math.PI / 3), Math.sin(k * Math.PI / 3)];
+        line([[o.x, o.y], [o.x + cx * r, o.y + cy * r]], px(0.3, 1), '#ffffff', 0.8 * fade);
+        for (const side of [-1, 1]) line([[o.x + cx * r * 0.6, o.y + cy * r * 0.6], [o.x + (cx - side * cy * 0.5) * r * 0.85, o.y + (cy + side * cx * 0.5) * r * 0.85]], px(0.2, 1), '#ffffff', 0.7 * fade);
+      }
+    } else blastsOf(o).forEach(blast);
+    if (o.kind === 'bolt') {
+      const done = clamp(Math.floor((t - a.delay) / a.time) + 1, 0, o.spots.length), jolt = () => (Math.random() - 0.5) * 0.7;
+      if (done > 0) {
+        const way = [[o.spots[0].x, -20], ...o.spots.slice(0, done).map(p => [p.x, p.y])], recent = way.slice(-14);
+        const bent = recent.flatMap(([x, y], n) => n ? [[(x + recent[n - 1][0]) / 2 + jolt(), (y + recent[n - 1][1]) / 2 + jolt()], [x, y]] : [[x, y]]);
+        line(way, px(0.12, 1), color, 0.5 * fade);
+        line(bent, px(0.55, 2.5), color, 0.55 * fade);
+        line(bent, px(0.2, 1), '#ffffff', fade);
+        dot(...way[way.length - 1], px(0.7, 2.5), '#ffffff', 0.9 * fade);
+      } else dot(o.x, o.y, px(o.size * (1 - part), 2), color, 0.25 * part);
+    }
+    if (o.kind === 'blackhole') {
+      const grown = clamp((t - a.delay) / a.time, 0, 1), r = t < a.delay ? 1.2 * part : lerp(1.2, o.size, grown), size = r * (t > end ? fade ** 2 : 1);
+      dot(o.x, o.y, px(size * 1.35, 2), color, 0.22 * fade);
+      for (let k = 0; k < 4; k++) for (const [turn, width, tone] of [[0, 0.35, color], [0.25, 0.14, '#ffffff']]) {
+        g.globalAlpha = 0.8 * fade;
+        g.strokeStyle = tone;
+        g.lineWidth = px(width, 1);
+        g.beginPath();
+        g.arc(X(o.x), Y(o.y), px(size * (1.05 + k * 0.09), 2), t * (5 - k) + k * 1.7 + turn, t * (5 - k) + k * 1.7 + turn + 1.5);
+        g.stroke();
+      }
+      dot(o.x, o.y, px(size * 0.85, 1.5), INK, 0.9);
+      if (t > end) dot(o.x, o.y, px(o.size * (1 - fade), 1), '#ffffff', 0.5 * fade);
+    }
+    if (o.kind === 'saw') {
+      const x = (t - a.delay) / a.time * W, r = Math.max(o.size * 0.75, 1.6), R = px(r, 5);
+      line([[Math.max(0, x - 30), o.y], [Math.max(0, x), o.y]], px(o.size, 1.5), '#ffffff', 0.25);
+      g.globalAlpha = 1;
+      g.save();
+      g.translate(X(x), Y(o.y));
+      g.rotate(t * 14);
+      g.fillStyle = color;
+      g.strokeStyle = INK;
+      g.lineWidth = px(0.1, 1);
+      g.beginPath();
+      for (let k = 0; k < 14; k++) {
+        const w = k * Math.PI / 7;
+        g.lineTo(Math.cos(w) * R * 0.86, Math.sin(w) * R * 0.86);
+        g.lineTo(Math.cos(w + 0.3) * R * 1.08, Math.sin(w + 0.3) * R * 1.08);
+      }
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.fillStyle = INK;
+      g.beginPath();
+      g.arc(0, 0, R * 0.25, 0, 7);
+      g.fill();
+      g.restore();
+    }
+    if (o.kind === 'satellite') {
+      const y = SATELLITE_Y, deep = clamp((t - a.delay) / (o.size * 0.02), 0, 1), x = o.x + a.width / 2;
+      if (part < 1) line([[o.from, y], [x, o.y]], px(0.08, 0.6), color, 0.6 * part);
+      else {
+        line([[o.from, y], [x, o.y], [x, o.y + o.size * deep]], px(0.8, 1.5), color, 0.6 * fade);
+        line([[o.from, y], [x, o.y], [x, o.y + o.size * deep]], px(0.3, 0.8), '#ffffff', fade);
+      }
+    }
+    g.restore();
+  }
+
+  /* ---------- The machines themselves ---------- */
+
+  const SATELLITE_Y = -9;
+  function drawSatellites(g, X, Y, s) {
+    for (let k = 0; k < S.satellite; k++) {
+      const x = X(ARSENAL.satelliteX(k, S.satellite, drawnTime, W)), y = Y(SATELLITE_Y), z = Math.max(s, 2 * dpr);
+      g.fillStyle = '#8fa3b3';
+      g.fillRect(x - z * 1.7, y - z * 0.32, z * 1.1, z * 0.64);
+      g.fillRect(x + z * 0.6, y - z * 0.32, z * 1.1, z * 0.64);
+      g.fillStyle = INK;
+      g.fillRect(x - z * 0.7, y - z * 0.06, z * 1.4, z * 0.12);
+      g.fillRect(x - z * 0.4, y - z * 0.4, z * 0.8, z * 0.8);
+      g.fillStyle = ARMS.satellite.color;
+      g.fillRect(x - z * 0.12, y + z * 0.3, z * 0.24, z * 0.24);
+    }
+  }
+  function drawMortar(ox, oy, s) {
+    if (!S.mortar) return;
+    const last = shots.filter(o => o.kind === 'mortar').pop(), kick = last ? Math.max(0, 1 - timeOf(last) * 3) : 0;
+    ctx.save();
+    ctx.translate(ox + C.mortarX * s, oy + H * s);
+    ctx.save();
+    ctx.translate(0, -0.55 * s);
+    ctx.rotate(-1.05);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.roundRect((-0.3 - 0.3 * kick) * s, -0.32 * s, 1.9 * s, 0.64 * s, 0.12 * s);
+    ctx.fill();
+    ctx.fillStyle = ARMS.mortar.color;
+    ctx.fillRect((1.25 - 0.3 * kick) * s, -0.32 * s, 0.14 * s, 0.64 * s);
+    ctx.restore();
+    ctx.fillStyle = '#52677a';
+    ctx.beginPath();
+    ctx.roundRect(-0.85 * s, -0.42 * s, 1.7 * s, 0.42 * s, [0.2 * s, 0.2 * s, 0, 0]);
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawMole(m, ox, oy, s) {
+    [...m.tail].reverse().forEach((p, n, all) => {
+      const r = lerp(0.2, 0.46, (n + 1) / all.length);
+      ctx.fillStyle = n % 2 ? '#52677a' : INK;
+      ctx.beginPath();
+      ctx.arc(ox + p.x * s, oy + p.y * s, r * s, 0, 7);
+      ctx.fill();
+    });
+    const next = m.tail[1] || { x: m.x - 1, y: m.y };
+    ctx.save();
+    ctx.translate(ox + m.x * s, oy + m.y * s);
+    ctx.rotate(Math.atan2(m.y - next.y, m.x - next.x));
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.52 * s, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = ORE;   // the drill
+    const turn = Math.sin(performance.now() / 40) * 0.12;
+    ctx.beginPath();
+    ctx.moveTo(0.3 * s, -0.42 * s);
+    ctx.lineTo(1.05 * s, turn * s);
+    ctx.lineTo(0.3 * s, 0.42 * s);
+    ctx.fill();
+    ctx.restore();
+  }
 
   /* After the Death Star: thin beams meet in one point above the mountain, from there the thick
      one shoots down. X and Y turn blocks into pixels, s = pixels per block. */
   function drawOrbital(g, X, Y, s) {
     if (!orbital) return;
-    const { x, y, angle, width: wide } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle, wide), t = orbitalTime();
+    const { x, y, angle, size: wide } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle, wide), t = orbitalTime();
     if (t < 0) return;
     const charge = Math.min(1, t / C.orbitalCharge), part = clamp((t - C.orbitalCharge) / C.orbitalBurn, 0, 1);
     const fade = 1 - clamp((t - orbitalEnd()) / C.orbitalFade, 0, 1), flicker = 0.94 + Math.random() * 0.12;
@@ -1331,29 +1621,46 @@
     return 1 - clamp((t - orbitalEnd()) / C.orbitalFade, 0, 1);
   }
 
-  function fireOrbital() {
-    if (orbitalReady() && send({ t: 'orbital', p: 0, x: aim.x, y: aim.y, angle: aim.angle })) aim.fired = true;
+  function fireArm() {
+    if (armReady(aim.kind)) send({ t: 'fire', p: 0, kind: aim.kind, x: aim.x, y: aim.y, angle: aim.angle });
   }
   function updateAim(dt) {
-    if (orbital && orbitalTime() > orbitalEnd() + C.orbitalFade) {
-      orbital = null;
-      if (aim.fired && isOpen('orbital')) showWindow(null);   // seen how it hits, back to the game
-      aim.fired = false;
-    }
+    updateShots();
     const burn = orbital && orbitalTime() < orbitalEnd() ? Math.min(1, (orbitalTime() - C.orbitalCharge) / C.orbitalBurn) : 0;
     if (burn > 0) {   // rubble around the tip, if somebody here can see it
-      const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
-      if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * orbital.width, y, GROUND_TOP, 5);
+      const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle, orbital.size), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
+      if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * orbital.size, y, GROUND_TOP, 5);
     }
     if (!isOpen('orbital')) { aim.keys.clear(); return; }
     // A short press moves by about a block, holding gets faster
     aim.hold = aim.keys.size ? aim.hold + dt : 0;
     const has = k => aim.keys.has(k) ? 1 : 0, speed = Math.min(W / 3, 15 + 260 * aim.hold ** 2);
     aim.x = clamp(aim.x + (has('right') - has('left')) * speed * dt, 0, W);
-    turnAim((has('up') - has('down')) * Math.min(45, 12 + 60 * aim.hold) * dt);
+    if (aim.kind === 'orbital') turnAim((has('up') - has('down')) * Math.min(45, 12 + 60 * aim.hold) * dt);
+    else aim.y = clamp(aim.y + (has('down') - has('up')) * speed * dt, 0, H);
     drawAim();
   }
   function turnAim(by) { aim.angle = clamp(aim.angle + by, -C.orbitalAngle, C.orbitalAngle); }
+
+  /* What the weapon would do from here. Looking at thousands of blocks takes time, so only when
+     the aim has moved, and otherwise a few times per second. */
+  const preview = { key: '', at: 0, text: '', spots: [] };
+  function draftShot() {
+    const { kind, x, y, angle } = aim, shot = { ...ARSENAL.make(kind, Math.max(1, level[kind])), x, y, angle, spots: [] };
+    const key = [kind, x, y, angle, level[kind], MOUNTAIN.id].join(), now = performance.now();
+    if (key === preview.key && now - preview.at < 300) return shot;
+    const ground = { W, H, block, ore }, whole = n => n.toLocaleString('de-DE');
+    Object.assign(preview, { key, at: now, spots: kind === 'bolt' ? ARSENAL.chain(ground, x, y, shot.size, shot.count) : [] });
+    if (kind === 'meteor') preview.text = `${shot.count} Meteoriten auf ${whole(ARMS.meteor.width)} Blöcken Breite`;
+    else if (kind === 'bolt') preview.text = preview.spots.length ? `trifft ${whole(preview.spots.length)} Erze` : 'Hier ist kein Erz in der Nähe';
+    else {
+      const hits = ARSENAL.hits(ground, shot).filter(h => block[h.i]), power = S.hitDamage * S.toolPower;
+      const left = i => LAYERS[origin[i] - 1].hp * (ore[i] ? oreOf(i).hp : 1) * (1 - hurt[i] / 255);
+      const broken = hits.filter(h => h.power * power >= left(h.i)).length;
+      preview.text = kind === 'frost' ? `macht ${whole(hits.length)} Blöcke spröde` : broken === hits.length ? `trifft ${whole(hits.length)} Blöcke` : `bricht ${whole(broken)} von ${whole(hits.length)} Blöcken`;
+    }
+    return shot;
+  }
 
   function drawAim() {
     const [w, h] = fitCanvas(aimMap), g = aimCtx, rows = H + AIM_SKY + 6, s = Math.min(w / W, h / rows);
@@ -1363,13 +1670,19 @@
     g.clearRect(0, 0, w, h);
     g.imageSmoothingEnabled = s < 1;
     g.drawImage(mapLayer, ox, Y(MAP_TOP), W * s, (H - MAP_TOP) * s);
-    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle, orbitalWidthOf(level.orbital)), half = orbitalWidthOf(level.orbital) / 2, ready = orbitalReady();
-    if (!orbital) {   // where it would hit
-      const at = (along, side) => [X(aim.x + dx * along + dy * side), Y(aim.y + dy * along - dx * side)];
-      g.fillStyle = ready ? C.orbitalColor : '#8fa3b3';
+    const kind = aim.kind, ready = armReady(kind), shot = draftShot(), tone = ready ? colorOf(kind) : '#8fa3b3', under = flying(kind);
+    if (!under) {   // where it would hit
+      g.fillStyle = g.strokeStyle = kind === 'saw' && ready ? '#ffffff' : tone;
       g.globalAlpha = 0.55;
       g.beginPath();
-      for (const p of [at(from, -half), at(from, half), at(to, half), at(to, -half)]) g.lineTo(...p);
+      if (kind === 'orbital') {
+        const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle, shot.size), half = shot.size / 2;
+        const at = (along, side) => [X(aim.x + dx * along + dy * side), Y(aim.y + dy * along - dx * side)];
+        for (const p of [at(from, -half), at(from, half), at(to, half), at(to, -half)]) g.lineTo(...p);
+      } else if (kind === 'meteor') g.rect(X(aim.x - ARMS.meteor.width / 2), Y(0), ARMS.meteor.width * s, H * s);
+      else if (kind === 'saw') g.rect(X(0), Y(Math.round(aim.y - shot.size / 2)), W * s, shot.size * s);
+      else if (kind === 'bolt') { for (const p of preview.spots) g.rect(X(p.x) - 1.5 * dpr, Y(p.y) - 1.5 * dpr, 3 * dpr, 3 * dpr); g.fill(); g.beginPath(); g.globalAlpha = 0.2; g.arc(X(aim.x), Y(aim.y), shot.size * s, 0, 7); }
+      else g.arc(X(aim.x), Y(aim.y), shot.size * s, 0, 7);
       g.fill();
       g.globalAlpha = 1;
       g.lineWidth = 2 * dpr;
@@ -1383,13 +1696,16 @@
     g.fillStyle = GROUND;
     g.fillRect(0, Y(H), w, 6 * s);
     for (const p of people) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
-    drawOrbital(g, X, Y, s);
+    drawShots(g, X, Y, s);
 
-    const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle, orbitalWidthOf(level.orbital)).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
-    setText($('aimHits'), `trifft ${hit.toLocaleString('de-DE')} Blöcke`);
+    setText($('aimTitle'), upgradeOf(kind).name);
+    setText($('aimKey'), String(ARSENAL.AIMED.indexOf(kind) + 1));
+    setText($('aimHits'), preview.text);
+    $('aimTurn').hidden = kind !== 'orbital';
+    setText($('aimHelp'), kind === 'orbital' ? 'Klicken oder A und D setzen das Ziel, Mausrad oder W und S drehen den Strahl. 1 bis 7 wechselt die Waffe.' : 'Klicken oder W A S D setzen das Ziel. 1 bis 7 wechselt die Waffe.');
     setText($('aimDegrees'), `${num(aim.angle, 0)}°`.replace('-0', '0').replace('-', '−'));
     if (document.activeElement !== $('aimAngle')) $('aimAngle').value = aim.angle;
-    setText($('aimState'), !S.orbital ? 'Noch nicht freigeschaltet. Ihr bekommt ihn im Shop.' : orbital ? 'Feuer!' : orbitalWait > 0 ? `Lädt noch ${Math.ceil(orbitalWait)} s` : won ? 'Der Berg ist weg.' : 'Bereit');
+    setText($('aimState'), !S[kind] ? 'Noch nicht freigeschaltet. Gibt es im Shop.' : under ? 'Feuer!' : waits[kind] > 0 ? `Lädt noch ${Math.ceil(waits[kind])} s` : won ? 'Der Berg ist weg.' : 'Bereit');
     $('aimFire').disabled = !ready;
   }
   const pointAim = e => {
@@ -1399,12 +1715,68 @@
   };
   aimMap.addEventListener('pointerdown', e => { aimMap.setPointerCapture(e.pointerId); pointAim(e); });
   aimMap.addEventListener('pointermove', e => { if (aimMap.hasPointerCapture(e.pointerId)) pointAim(e); });
-  aimMap.addEventListener('wheel', e => { e.preventDefault(); turnAim(-Math.sign(e.deltaY) * 2); }, { passive: false });
+  aimMap.addEventListener('wheel', e => { e.preventDefault(); if (aim.kind === 'orbital') turnAim(-Math.sign(e.deltaY) * 2); }, { passive: false });
+  // One button per weapon: small ones in the game, larger ones above the map
+  function openArm(kind) {
+    if (isOpen('orbital') && aim.kind === kind) { showWindow(null); return; }
+    aim.kind = kind;
+    if (!isOpen('orbital')) showWindow('orbital');
+    updateArms();
+  }
+  function buildArms() {
+    const button = (parent, id, label) => {
+      const u = upgradeOf(id), el = document.createElement('button'), state = document.createElement(label ? 'small' : 'span');
+      el.type = 'button';
+      svg('path', { d: u.icon }, svg('svg', { viewBox: '0 0 24 24' }, el));
+      if (label) el.append(u.name);
+      el.append(state);
+      el.title = u.name;
+      parent.append(el);
+      return [el, state];
+    };
+    for (const [n, id] of ['dynamite', ...ARSENAL.AIMED].entries()) {
+      const [el, state] = button($('arms'), id, false), key = document.createElement('kbd');
+      el.id = `${id}Button`;
+      state.id = `${id}State`;
+      key.textContent = n ? String(n) : 'Q';
+      el.append(key);
+      el.addEventListener('click', e => {
+        if (n) openArm(id); else dropDynamite(players[0]);
+        if (e.detail) el.blur();
+      });
+      if (!n) continue;
+      const [pick, small] = button($('aimPick'), id, true);
+      pick.addEventListener('click', e => { if (aim.kind !== id) openArm(id); if (e.detail) pick.blur(); });
+      Object.assign(pick.dataset, { arm: id });
+      small.className = 'state';
+    }
+  }
+  function updateArms() {
+    const bomb = bombs[players[0].slot] || 0, open = isOpen('orbital');
+    $('dynamiteButton').hidden = !S.dynamite;
+    $('dynamiteButton').classList.toggle('can', bomb <= 0 && !won);
+    setText($('dynamiteState'), bomb > 0 ? `${Math.ceil(bomb)} s` : '');
+    $('dynamiteButton').setAttribute('aria-label', `Dynamit, ${bomb > 0 ? 'lädt' : 'bereit'}`);
+    for (const id of ARSENAL.AIMED) {
+      const el = $(`${id}Button`), text = !S[id] ? 'gesperrt' : flying(id) ? 'feuert' : waits[id] > 0 ? `${Math.ceil(waits[id])} s` : 'bereit';
+      el.hidden = !S[id];
+      el.classList.toggle('can', armReady(id));
+      el.setAttribute('aria-label', `${upgradeOf(id).name}, ${text}`);
+      el.setAttribute('aria-expanded', String(open && aim.kind === id));
+      const shown = text === 'bereit' ? '' : text;   // ready ones are dark, that is enough
+      setText($(`${id}State`), shown);
+      const pick = $('aimPick').querySelector(`[data-arm="${id}"]`);
+      pick.classList.toggle('can', armReady(id));
+      pick.setAttribute('aria-pressed', String(aim.kind === id));
+      setText(pick.querySelector('.state'), shown);
+    }
+  }
+
   $('aimAngle').min = -C.orbitalAngle;
   $('aimAngle').max = C.orbitalAngle;
   $('aimAngle').addEventListener('input', () => { aim.angle = +$('aimAngle').value; });
   $('aimAngle').addEventListener('change', () => $('aimAngle').blur());   // gives the keys back
-  $('aimFire').addEventListener('click', e => { fireOrbital(); if (e.detail) $('aimFire').blur(); });
+  $('aimFire').addEventListener('click', e => { fireArm(); if (e.detail) $('aimFire').blur(); });
 
   /* ---------- New game: everybody votes for the size of the mountain ----------
 
@@ -1767,7 +2139,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
+  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: null, menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: null, newGame: null, editor: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1828,7 +2200,8 @@
     if (isOpen('menu') || isOpen('newGame')) return;
     if (e.code === 'KeyB') toggleWindow('editor');
     if (isOpen('editor')) return;
-    if (e.code === 'Digit1' || e.code === 'Numpad1') toggleWindow('orbital');
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code), arm = digit && ARSENAL.AIMED[digit[1] - 1];
+    if (arm) openArm(arm);
     if (e.code === 'KeyE') toggleShop(players[0]);
     if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
     if (e.code === 'KeyM') toggleWindow('mapScreen');
@@ -2201,9 +2574,7 @@
     updateVote();
     updateLag();
     $('intro').hidden = minedBlocks >= 8;
-    $('orbitalButton').hidden = !S.orbital;
-    $('orbitalButton').classList.toggle('can', orbitalReady());
-    setText($('orbitalState'), orbital ? 'feuert' : orbitalWait > 0 ? `${Math.ceil(orbitalWait)} s` : 'bereit');
+    updateArms();
     $('shopButton').classList.toggle('can', updateTree());
     const near = players.some(canShop);
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
@@ -2295,6 +2666,7 @@
   buildMapChoice();
   buildLobby();
   buildTree();
+  buildArms();
   buildLayerLegend();
   buildIncomeTable();
   resize();
@@ -2304,10 +2676,12 @@
 
   // For the console: a look at what this browser knows. Changing anything here changes nothing on the server.
   window.GAME = {
-    people, drones, level, stats: S, cam, mapView, aim, send, replay: requestReplay, finale: startFinale,
+    people, drones, moles, level, stats: S, cam, mapView, aim, send, replay: requestReplay, finale: startFinale,
     get block() { return block; },
     get hurt() { return hurt; },
     get orbital() { return orbital; },
+    get shots() { return shots; },
+    get waits() { return waits; },
     get players() { return players; },
     get money() { return money; },
     get mined() { return minedBlocks; },

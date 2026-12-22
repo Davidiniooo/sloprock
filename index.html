@@ -38,10 +38,10 @@
     <div id="chat">
       <ul id="chatLog" role="log" aria-label="Chat"></ul>
       <form id="chatForm" hidden><input id="chatInput" type="text" autocomplete="off" placeholder="Nachricht an alle, Enter sendet" aria-label="Nachricht an alle"></form>
+      <div id="arms" role="group" aria-label="Waffen"></div>
       <div class="buttons">
         <button id="chatButton" type="button">Chat <kbd>T</kbd></button>
         <button id="notesButton" type="button" aria-expanded="false" aria-controls="notes">Notiz <kbd>N</kbd></button>
-        <button id="orbitalButton" type="button" aria-expanded="false" aria-controls="orbital" hidden>Orbitalschlag <span id="orbitalState"></span> <kbd>1</kbd></button>
       </div>
     </div>
 
@@ -142,19 +142,20 @@
       <footer><span id="replayClock"></span><i id="replayBar"></i><span id="replayShare"></span></footer>
     </section>
 
-    <section id="orbital" class="screen" aria-label="Orbitalschlag" hidden>
+    <section id="orbital" class="screen" aria-label="Arsenal" hidden>
       <header>
-        <h1>Orbitalschlag</h1>
+        <h1 id="aimTitle"></h1>
         <span id="aimState" role="status"></span>
-        <button class="close" type="button">Schließen <kbd>1</kbd></button>
+        <button class="close" type="button">Schließen <kbd id="aimKey"></kbd></button>
       </header>
-      <div class="fill"><canvas id="aimMap" aria-label="Karte zum Zielen. Klicken setzt das Ziel, das Mausrad dreht den Strahl."></canvas></div>
+      <div id="aimPick" role="group" aria-label="Waffe"></div>
+      <div class="fill"><canvas id="aimMap" aria-label="Karte zum Zielen. Klicken setzt das Ziel."></canvas></div>
       <footer>
-        <label for="aimAngle">Winkel</label><input id="aimAngle" type="range" step="1" value="0"><b id="aimDegrees"></b>
+        <label id="aimTurn">Winkel <input id="aimAngle" type="range" step="1" value="0"><b id="aimDegrees"></b></label>
         <span id="aimHits"></span>
         <button id="aimFire" type="button">Feuern <kbd>Leertaste</kbd></button>
       </footer>
-      <p>Klicken oder A und D setzen das Ziel, Mausrad oder W und S drehen den Strahl.</p>
+      <p id="aimHelp"></p>
     </section>
 
     <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
@@ -218,7 +219,8 @@
           <tbody>
             <tr><th scope="row">Bewegen und abbauen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Laserbohrer halten</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
-            <tr><th scope="row">Orbitalschlag</th><td colspan="2">1</td></tr>
+            <tr><th scope="row">Dynamit</th><td>Q</td><td>Num , oder Umschalt rechts</td></tr>
+            <tr><th scope="row">Waffen aus dem Arsenal</th><td colspan="2">1 bis 7</td></tr>
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
             <tr><th scope="row">Im Skilltree wählen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
@@ -248,6 +250,7 @@
   <script src="config.js"></script>
   <script src="tuning.js"></script>
   <script src="mountain.js"></script>
+  <script src="arsenal.js"></script>
   <script src="protocol.js"></script>
   <script src="model.js"></script>
   <script src="editor.js"></script>

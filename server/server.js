@@ -12,9 +12,9 @@
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names, colors }   name { p, name }   color { p, color }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   tune { draft }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+     maxAll   tune { draft }   fire { p, kind, x, y, angle }   dynamite { p }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
      voteOpen   vote { p, map }   voteStart   voteCancel   (new game, see below)
-   Messages to the browser: hello, vote, building, map, places, names, state, orbital, income, replay, chat, note, notes,
+   Messages to the browser: hello, vote, building, map, places, names, state, shot, income, replay, chat, note, notes,
    notesChanged, tuning, tuned, stats, full (JSON) and the binary
    ones in protocol.js.
 
@@ -43,7 +43,7 @@ const MAX_BACKLOG = 16 * 1024 * 1024;   // bytes waiting for a slow connection b
 const MAX_CONNECTIONS = 32;
 
 // The same classic scripts as in the browser. They share their globals here, too.
-for (const file of ['config.js', 'tuning.js', 'mountain.js', 'protocol.js']) {
+for (const file of ['config.js', 'tuning.js', 'mountain.js', 'arsenal.js', 'protocol.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), { filename: file });
 }
 const createGame = require('./sim.js');
@@ -138,7 +138,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
 
 // Only these files are served, nothing else in the folder
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-const FILES = ['index.html', 'style.css', 'config.js', 'tuning.js', 'mountain.js', 'protocol.js', 'editor.js', 'game.js', 'balance.html', 'balance.js', 'model.js', 'balance-worker.js'];
+const FILES = ['index.html', 'style.css', 'config.js', 'tuning.js', 'mountain.js', 'arsenal.js', 'protocol.js', 'editor.js', 'game.js', 'balance.html', 'balance.js', 'model.js', 'balance-worker.js'];
 
 // Changes with every version, so that open pages reload after an update
 const hash = (...parts) => parts.reduce((h, part) => h.update(part), crypto.createHash('sha256')).digest('hex').slice(0, 12);
@@ -203,7 +203,7 @@ function join(ws, { id, two, names: wanted, colors: liked }) {
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
   setColor(me, 0, me.colors[0]);
-  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names, colors, vote: voteNow() });
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, shots: game.shots(), address: addresses()[0] || null, state: game.state(), chat, names, colors, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
   sendNames();
@@ -409,12 +409,9 @@ const HANDLERS = {
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
   tune(me, { draft }) { tune(me, draft); },
-  orbital(me, { p, x, y, angle }) {
-    const shot = slotOf(me, p) === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
-    if (!shot) return;
-    broadcast(JSON.stringify({ t: 'orbital', ...shot }));
-    sendState();
-  },
+  // The shots themselves are sent by the clock below, together with those of the machines
+  fire(me, { p, kind, x, y, angle }) { if (slotOf(me, p) !== undefined && game.fire(me.slots[p], kind, x, y, angle)) sendState(); },
+  dynamite(me, { p }) { if (slotOf(me, p) !== undefined && game.dropDynamite(me.slots[p])) sendState(); },
   voteOpen(me) {
     if (vote || !mayWrite(me, 'vote')) return;
     vote = { votes: PLAYERS.map(() => null), end: 0 };
@@ -488,6 +485,7 @@ setInterval(() => {
     monitor.timed('calculating the game', game.step);
     unsaved = true;
     monitor.timed('sending', () => {
+      for (const shot of game.newShots()) broadcast(JSON.stringify({ t: 'shot', shot }));
       if (++ticks % SEND_EVERY === 0) broadcast(game.snapshot());
       if (ticks % STATE_EVERY === 0) sendState();
     });

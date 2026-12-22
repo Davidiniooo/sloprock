@@ -14,7 +14,7 @@ const MODEL_GUESS = {
 };
 
 // Upgrades the model knows about. The others only save ways, or depend on how one plays.
-const PAYING = ['hitDamage', 'toolPower', 'hitRate', 'splash', 'laser', 'moveSpeed', 'valueMult', 'luck', 'teamBonus', 'droneCount', 'dronePower', 'droneSpeed', 'droneSense'];
+const PAYING = ['hitDamage', 'toolPower', 'hitRate', 'splash', 'laser', 'moveSpeed', 'valueMult', 'luck', 'teamBonus', 'droneCount', 'dronePower', 'droneSpeed', 'droneSense', 'rush', 'nano'];
 
 function createModel() {
   const { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT } = MODEL_GUESS;
@@ -38,7 +38,9 @@ function createModel() {
   const powerOf = S => S.hitDamage * S.toolPower;
   const multOf = S => S.valueMult * (1 + S.luck * (CONFIG.luckMultiplier - 1));
   // The team bonus makes hits, laser and drones faster. The rates below take what this returns.
-  const inTeam = (S, players) => {
+  // Somebody who never stops always has the whole rush.
+  const inTeam = (plain, players) => {
+    const S = !plain.rush ? plain : { ...plain, ...(plain.laser ? { laser: plain.laser * (1 + plain.rush) } : { hitRate: plain.hitRate * (1 + plain.rush) }) };
     if (players < 2 || !S.teamBonus) return S;
     const f = 1 + S.teamBonus;
     return { ...S, droneSpeed: S.droneSpeed * f, ...(S.laser ? { laser: S.laser * f } : { hitRate: S.hitRate * f }) };
@@ -78,6 +80,8 @@ function createModel() {
       const each = seekers / pit.reduce((a, i) => a + 1 / droneRate(S, layers[i], SEEKER_FLIGHT), 0);
       for (const i of pit) rates[i] += each;
     }
+    // Nanobots: every block takes a neighbour with it now and then, and that one the next
+    if (S.nano) rates.forEach((r, i) => { rates[i] = r / (1 - S.nano); });
     return { rates, best, outer, income: rates.reduce((a, r, i) => a + r * layers[i].meanValue, 0) * mult };
   }
 
@@ -166,9 +170,11 @@ function modelFormulas() {
     ['mit Laserbohrer', 'Blöcke/s × Laserbohrer'],
     ['Blöcke/s der Drohnen', `Anzahl × Drohnentempo ÷ (Schläge + ${num(M.DRONE_FLIGHT)}). Die Schläge zählen mit Schaden × Drohnenkraft, die ${num(M.DRONE_FLIGHT)} ist der Flug zum nächsten Block (mit Zielsuche ${num(M.SEEKER_FLIGHT)}).`],
     ['Geld pro Block', `Wert der Schicht (${ORES.map(o => `${o.name} × ${o.value}`).join(', ')}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund)`],
+    ['Rausch', 'Schlagtempo und Laserbohrer × (1 + Rausch)'],
+    ['Nanobots', 'Alle Blöcke/s ÷ (1 − Nanobots)'],
     ['Team-Bonus', 'Schlagtempo, Laserbohrer und Drohnentempo × (1 + Team-Bonus), ab zwei Spielern'],
     ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
     ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
-    ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) und der Orbitalschlag fehlen, weil sie davon abhängen, wie ihr sie einsetzt.'],
+    ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) und alle Waffen fehlen, weil sie davon abhängen, wie ihr sie einsetzt, dazu Mörser, Satelliten, Bohrwürmer und Aderbruch.'],
   ];
 }

@@ -74,7 +74,7 @@ function calculate({ changes, map, players, pace }) {
     maps: MAPS.map(m => { const { W, H, heights } = mountainShape(m); return { id: m.id, W, H, blocks: heights.reduce((a, h) => a + h, 0) }; }),
     // Straight up, then across, as somebody does who does not know the way
     jet: { up: M.H - top, across: Math.max(0, topX - CONFIG.shopX), reach: S.jetTank * S.jetpack, seconds: S.jetTank, speed: S.jetpack },
-    strike, wait: S.orbital,
+    strike, wait: S.orbital * S.cooling,
     ramp: [0, 1, 2, 3, 4, 5, 7, 10].map(t => [t, laserPower(t)]),
   };
 }

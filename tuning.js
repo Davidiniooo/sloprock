@@ -6,7 +6,7 @@
    A change is { path: value }. Only paths listed here can be written, whatever a browser sends. */
 const TUNING = (() => {
   const fields = new Map();   // path -> { path, tab, label, info, type, min, max, int, unit, standard, spot }
-  const TABLES = { CONFIG, LAYERS, ORES, TOOLS, PLAYERS, MORE_COLORS, SOURCES };
+  const TABLES = { CONFIG, LAYERS, ORES, TOOLS, PLAYERS, MORE_COLORS, SOURCES, ARMS };
   const byId = { UPGRADES, MAPS };
 
   // Where a path like UPGRADES.laser.needs.1 lives: [object, key]
@@ -58,6 +58,28 @@ const TUNING = (() => {
     ['orbitalHold', 'Orbitalschlag: Brennen am Boden', 's', 0, 30, 'So lange bleibt der Strahl nach dem Einschlag stehen und das Bild wackelt.'],
     ['orbitalFade', 'Orbitalschlag: Ausblenden', 's', 0.05, 10, 'Nur Anzeige.'],
   ]);
+  numbers('weapons', [
+    ['mortarX', 'Mörser: steht bei', 'Bl.', 3, 195, 'Waagerecht gezählt, von links.'],
+  ]);
+  // Every weapon has some of these. Labels that mean something else for one of them are in SPECIAL.
+  const PARTS = {
+    size: ['Radius', 'Bl.', 0.5, 60, 'Auf Stufe 1.'], grow: ['Radius pro Stufe', 'Bl.', 0, 20, 'Kommt mit jeder Stufe dazu.'],
+    power: ['Schaden', '× Schlag', 0, 1e6, 'Im Vergleich zu einem Schlag von euch.'], delay: ['bis zum Einschlag', 's', 0.05, 20, 'Vom Feuern bis es losgeht.'],
+    time: ['Dauer', 's', 0.1, 60, 'So lange wirkt sie.'], count: ['Anzahl', '', 1, 100, 'Auf Stufe 1.', true], more: ['Anzahl pro Stufe', '', 0, 50, 'Kommt mit jeder Stufe dazu.', true],
+    width: ['Breite', 'Bl.', 1, 600, '', true], pay: ['Wert der Blöcke', '×', 0, 1000, 'So viel mehr zahlen Blöcke, die sie zerstört.'], every: ['Abstand der Schüsse', 's', 0.5, 600, 'Pro Satellit.'],
+    speed: ['Flugtempo', 'Bl./s', 0, 200, ''], shake: ['Wackeln', '', 0, 1, '0 = gar nicht, 1 = so stark wie eingestellt.'],
+  };
+  const SPECIAL = {
+    'frost.power': ['Anteil der Härte, der verloren geht', '', 0, 0.99, '0,85 = es bleiben 15 % übrig.'], 'bolt.size': ['Sprungweite', 'Bl.', 1, 40, 'So weit darf das nächste Erz entfernt sein.'],
+    'bolt.time': ['Zeit pro Sprung', 's', 0.005, 2, ''], 'saw.size': ['Höhe des Schnitts', 'Bl.', 1, 40, 'Auf Stufe 1.', true], 'saw.grow': ['Höhe pro Stufe', 'Bl.', 0, 10, 'Kommt mit jeder Stufe dazu.', true],
+    'satellite.size': ['Tiefe des Schachts', 'Bl.', 1, 1000, '', true], 'satellite.grow': ['Tiefe pro Stufe', 'Bl.', 0, 100, '', true],
+  };
+  for (const [id, arm] of Object.entries(ARMS)) for (const key of Object.keys(arm)) {
+    const { name } = UPGRADES.find(u => u.id === id), path = `ARMS.${id}.${key}`;
+    if (key === 'color') { add('display', path, name, 'Farbe der Waffe.', { type: 'color' }); continue; }
+    const [label, unit, min, max, info, int] = SPECIAL[`${id}.${key}`] || PARTS[key];
+    add('weapons', path, `${name}: ${label}`, info, { unit, min, max, int: !!int });
+  }
   CONFIG.laserRamp.forEach((_, i) => {
     add('weapons', `CONFIG.laserRamp.${i}.0`, `Kurve Punkt ${i + 1}: Zeit`, 'Sekunden, die die Taste schon gehalten wird. Dazwischen steigt die Kraft exponentiell.', { unit: 's', min: 0, max: 60 });
     add('weapons', `CONFIG.laserRamp.${i}.1`, `Kurve Punkt ${i + 1}: Kraft`, 'Tempo im Vergleich zur Hacke.', { unit: '×', min: 0.01, max: 500 });
@@ -68,6 +90,12 @@ const TUNING = (() => {
     ['climbFactor', 'Klettertempo', '× Lauftempo', 0, 4, 'Klettern = Lauftempo × dieser Wert.'],
     ['luckMultiplier', 'Glücksfund bringt', '× Wert', 1, 1000, 'So viel zahlt ein Block bei einem Glücksfund. Die Chance ist der Wert des Upgrades.'],
     ['teamRadius', 'Team-Bonus bis Abstand', 'Bl.', 0, 5000, 'So nah müssen zwei Spieler beieinander sein, damit alle schneller abbauen.'],
+    ['rushTime', 'Rausch: volle Kraft nach', 's', 0.1, 600, 'So lange müsst ihr ohne Pause abbauen.'],
+    ['rushFade', 'Rausch: weg nach', 's', 0.1, 600, 'So lange dauert es ohne Abbauen, bis er vorbei ist.'],
+    ['nestMax', 'Aderbruch: höchstens', 'Bl.', 1, 1000, 'So viele Blöcke reißt ein Erz höchstens mit.', true],
+    ['moleSpeed', 'Bohrwürmer: Tempo', 'Bl./s', 0.1, 60, 'Wo nichts im Weg ist.'],
+    ['molePower', 'Bohrwürmer: Schaden', '× Schlag', 0, 1e6, 'Im Vergleich zu einem Schlag von euch, auf 3 × 3 Blöcke.'],
+    ['moleSight', 'Bohrwürmer: Sichtweite', 'Bl.', 2, 200, 'In diesem Umkreis suchen sie Erz.', true],
     ['droneRange', 'Drohnen: Flugweite pro Schuss', 'Bl.', 0.1, 200, 'So weit fliegt eine Drohne in der Zeit für einen Schuss.'],
     ['droneSight', 'Drohnen: Sichtweite', 'Bl.', 1, 300, 'In diesem Umkreis suchen sie ihr Ziel.', true],
     ['droneStep', 'Drohnen: Grubentiefe', 'Bl.', 1, 100, 'So viel tiefer als die Nachbarspalte graben Drohnen mit Zielsuche höchstens.', true],
@@ -132,13 +160,16 @@ const TUNING = (() => {
     hitDamage: [0.001, 1e12], toolPower: [0.001, 1e15], hitRate: [0.1, 60], splash: [0, 10], laser: [0, 500], orbital: [1, 36000],
     moveSpeed: [0.5, 50], jumpHeight: [0, 200], reach: [1, 60], jetpack: [1, 50], jetTank: [0.1, 3600], jetCharge: [0.05, 3600],
     valueMult: [0, 1e12], luck: [0, 1], shopAnywhere: [0, 1], teamBonus: [0, 10], droneCount: [0, 300], dronePower: [0, 1e6], droneSpeed: [0.01, 60], droneSense: [0, 1],
+    dynamite: [0.2, 36000], bunker: [1, 36000], frost: [1, 36000], meteor: [1, 36000], bolt: [1, 36000], blackhole: [1, 36000], saw: [1, 36000], cooling: [0.05, 1],
+    rush: [0, 10], vein: [0, 1], mole: [0, 20], mortar: [0.1, 300], satellite: [0, 20], nano: [0, 0.6],
   };
+  const WHOLE = ['droneCount', 'mole', 'satellite'];   // there are only whole ones
   for (const u of UPGRADES) {
     const p = `UPGRADES.${u.id}.`;
     add('upgrades', p + 'name', 'Name', '', text(24));
     add('upgrades', p + 'info', 'Beschreibung', 'Steht im Shop.', text(400));
     add('upgrades', p + 'kind', 'Art', 'plus: Start + pro Stufe × Stufe. mal: Start × pro Stufe ^ Stufe. frei: wie plus, aber auf Stufe 0 gibt es nichts.', { type: 'choice', choices: Object.entries(KIND_NAMES) });
-    const int = u.id === 'droneCount';   // there are only whole drones
+    const int = WHOLE.includes(u.id);
     add('upgrades', p + 'from', 'Start', 'Wert auf Stufe 0 (bei „frei“ gedacht).', { min: -1e9, max: 1e12, int });
     add('upgrades', p + 'step', 'Pro Stufe', 'Kommt mit jeder Stufe dazu, oder wird mit jeder Stufe malgenommen.', { min: -1e9, max: 1e9, int });
     if (u.limit !== undefined) add('upgrades', p + 'limit', 'Höchstens', 'Größer wird der Wert nie.', { min: 0, max: 1e12 });
@@ -192,7 +223,7 @@ const TUNING = (() => {
       for (let l = u.kind === 'unlock' ? 1 : 0; l <= u.max; l++) {
         const v = u.value(l) * (u.perMap ? Math.max(1, ...MAPS.map(m => m.scale)) : 1);
         if (!(v >= low - 1e-9 && v <= high + 1e-9)) return `${u.name}: Stufe ${l} hätte den Wert ${num(v, 3)}, erlaubt sind ${num(low, 3)} bis ${num(high, 3)}.`;
-        if (u.id === 'droneCount' && !Number.isInteger(v)) return `${u.name}: Es müssen ganze Drohnen sein.`;
+        if (WHOLE.includes(u.id) && !Number.isInteger(v)) return `${u.name}: Die Anzahl muss eine ganze Zahl sein.`;
         if (!(costAt(u, l) <= 1e300)) return `${u.name}: Der Preis wird unendlich.`;
       }
       const seen = new Set();

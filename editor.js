@@ -9,7 +9,7 @@
 function createEditor({ send, copy, players }) {
   const $ = id => document.getElementById(id);
   const KEY = 'sloprock-editor';
-  const TABS = [['upgrades', 'Upgrades'], ['rock', 'Gestein und Erz'], ['world', 'Berg'], ['weapons', 'Laser und Orbital'], ['play', 'Spieler und Drohnen'], ['display', 'Anzeige'], ['help', 'Formeln']];
+  const TABS = [['upgrades', 'Upgrades'], ['rock', 'Gestein und Erz'], ['world', 'Berg'], ['weapons', 'Waffen'], ['play', 'Spieler und Drohnen'], ['display', 'Anzeige'], ['help', 'Formeln']];
 
   // Survives the reload after a change, also after one by somebody else
   const kept = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } })();
@@ -293,7 +293,7 @@ function createEditor({ send, copy, players }) {
     },
 
     weapons(page) {
-      page.append(list('weapons', 'CONFIG.'));
+      page.append(el('h2', {}, 'Laser, Orbitalschlag, Mörser'), list('weapons', 'CONFIG.'), el('h2', {}, 'Arsenal'), list('weapons', 'ARMS.'));
       page.append(el('h2', {}, 'Kraft des Lasers auf der höchsten Stufe'), table(['Taste gehalten', 'Tempo im Vergleich zur Hacke'],
         [0, 1, 2, 3, 4, 5, 7, 10].map((t, i) => el('tr', {}, el('td', {}, `${t} s`), out(r => `× ${num(r.ramp[i][1], 2)}`)))));
       page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), table(['', ''], [

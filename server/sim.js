@@ -82,6 +82,7 @@ module.exports = function createGame(saved) {
     level[u.id]++;
     refreshStats();
     syncDrones();
+    syncMoles();
     return true;
   }
   function maxAll() {
@@ -89,6 +90,7 @@ module.exports = function createGame(saved) {
     for (const u of UPGRADES) level[u.id] = u.max;
     refreshStats();
     syncDrones();
+    syncMoles();
   }
 
   /* Income by source, in time slices. "recent" holds the last minutes, "all" the
@@ -130,8 +132,8 @@ module.exports = function createGame(saved) {
   // What a hit brings: gain, and on top of it luck from lucky finds
   const noGain = () => ({ gain: 0, luck: 0 });
 
-  // Damages a block. What it pays if it breaks is added to sum.
-  function damage(x, y, amount, source, sum) {
+  // Damages a block. What it pays if it breaks is added to sum. worth = how many times the normal value.
+  function damage(x, y, amount, source, sum, worth = 1) {
     if (!minable(x, y)) return;
     const i = y * W + x;
     hp[i] -= amount;
@@ -143,7 +145,7 @@ module.exports = function createGame(saved) {
     minedBlocks++;
     if (colTop[x] === y) settleTop(x);
 
-    const gain = baseValue(i) * S.valueMult;
+    const gain = baseValue(i) * S.valueMult * worth;
     const luck = Math.random() < S.luck ? gain * (C.luckMultiplier - 1) : 0;
     book(source, gain);
     book(FROM_LUCK, luck);
@@ -152,6 +154,44 @@ module.exports = function createGame(saved) {
     money += gain + luck;
     earned += gain + luck;
     if (minedBlocks === totalBlocks) won = true;
+    if (ore[i] && S.vein && Math.random() < S.vein) breakNest(i, source);
+    if (S.nano && Math.random() < S.nano) spread(i, source);
+  }
+
+  /* Blocks that break a moment later because of another one. sum = what the whole group pays,
+     shown as one number with the last block. */
+  let later = [];            // { i, tick, source, sum, last }
+  const LATER_MAX = 4000;    // more are not worth waiting for
+
+  // Vein: the whole nest around the ore i, from the inside out
+  function breakNest(i, source) {
+    const seen = new Set([i]), nest = [i], sum = noGain();
+    for (let n = 0; n < nest.length && nest.length < C.nestMax; n++) {
+      const x = nest[n] % W, y = nest[n] / W | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const j = (y + dy) * W + x + dx;
+        if (seen.has(j) || !minable(x + dx, y + dy) || ore[j] !== ore[i]) continue;
+        seen.add(j);
+        nest.push(j);
+      }
+    }
+    nest.slice(1).forEach((j, n) => { if (later.length < LATER_MAX) later.push({ i: j, tick: tick + 3 + n * 2, source, sum, last: n === nest.length - 2 }); });
+  }
+  // Nanobots: one of the neighbours
+  function spread(i, source) {
+    const x = i % W, y = i / W | 0, next = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => minable(x + dx, y + dy));
+    if (!next.length || later.length >= LATER_MAX) return;
+    const [dx, dy] = next[Math.random() * next.length | 0], j = (y + dy) * W + x + dx;
+    later.push({ i: j, tick: tick + 9, source, sum: noGain(), nano: true });
+  }
+  function updateLater() {
+    if (!later.some(l => l.tick <= tick)) return;
+    const due = later.filter(l => l.tick <= tick);
+    later = later.filter(l => l.tick > tick);
+    for (const l of due) {
+      if (!l.nano || !feet.has(l.i)) damage(l.i % W, l.i / W | 0, Infinity, l.source, l.sum);
+      if (l.last && l.sum.gain > 0 && l.source < PLAYERS.length) strikes.push({ slot: l.source, i: l.i, dir: [0, 1], ...l.sum, laser: true });
+    }
   }
 
   const hitPower = () => S.hitDamage * S.toolPower;
@@ -163,11 +203,13 @@ module.exports = function createGame(saved) {
     left: false, right: false, up: false, down: false, fire: false, team: false,
     charge: 0, held: 0, burned: noGain(), burnedFor: 0, burnedAt: 0,   // laser drill: 1 = hot, seconds held, income not shown yet, for how long, block
     active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
+    rush: 0, bomb: 0,   // 1 = mines as fast as the rush allows, seconds until the next dynamite
   });
   const players = PLAYERS.map((_, slot) => makePlayer(slot));
   const present = () => players.filter(p => p.active);
   const known = new Map();   // id of a browser -> where it left, so a lost connection costs nothing
   const teamSpeed = near => near ? 1 + S.teamBonus : 1;   // how much faster one mines
+  const speedOf = p => teamSpeed(p.team) * (1 + S.rush * p.rush);
   let anyTeam = false;       // at least two players are close to each other
 
   // Returns the slot, or -1 if the game is full
@@ -209,7 +251,11 @@ module.exports = function createGame(saved) {
     return null;
   }
 
+  // The rush grows while somebody mines and fades otherwise
+  function updateRush(p, working, dt) { p.rush = clamp(p.rush + (working && S.rush ? dt / C.rushTime : -dt / C.rushFade), 0, 1); }
+
   function updatePlayer(p, dt) {
+    p.bomb = Math.max(0, p.bomb - dt);
     // While the laser drill runs, one stands still and the direction keys only aim. With a jetpack
     // one can take off: in the air the keys steer and the beam keeps the direction it had.
     const laser = p.fire && S.laser > 0, side = (p.right ? 1 : 0) - (p.left ? 1 : 0);
@@ -251,6 +297,7 @@ module.exports = function createGame(saved) {
 
     updateLaser(p, laser, dt);
     if (laser) return;
+    updateRush(p, !!target, dt);
 
     // Mining
     p.cool = Math.max(target ? -dt : 0, p.cool - dt);   // carry the rest over, otherwise the hit rate is off
@@ -274,7 +321,7 @@ module.exports = function createGame(saved) {
   }
 
   function strike(p, t) {
-    p.cool += 1 / (S.hitRate * teamSpeed(p.team));
+    p.cool += 1 / (S.hitRate * speedOf(p));
     const sum = noGain();
     hit(p, t.x, t.y, sum);
     strikes.push({ slot: p.slot, i: t.y * W + t.x, dir: t.dir, ...sum });
@@ -315,8 +362,9 @@ module.exports = function createGame(saved) {
     if (!on) { p.charge = p.held = 0; return; }
     p.held += dt;
     p.charge = Math.min(1, p.charge + dt / C.laserCharge);
-    const power = (level.laser >= C.laserRampLevel ? laserPower(p.held) : S.laser) * teamSpeed(p.team);
+    const power = (level.laser >= C.laserRampLevel ? laserPower(p.held) : S.laser) * speedOf(p);
     let t = p.charge < 1 ? null : laserTarget(p);
+    updateRush(p, !!t, dt);
     p.cool = Math.max(t ? -dt : 0, p.cool - dt);
     // The strongest beam hits several times per step
     const [dx, dy] = p.aim, ahead = () => (minable(t.x, t.y) ? 1 : 0) + (minable(t.x + dx, t.y + dy) ? 1 : 0);
@@ -329,42 +377,169 @@ module.exports = function createGame(saved) {
     }
   }
 
-  /* ---------- Orbital strike: one for everybody together ---------- */
+  /* ---------- Arsenal: what a weapon hits and when is in arsenal.js ---------- */
 
-  let orbital = null;        // the one burning right now
-  let orbitalWait = 0;       // seconds until the next one
+  let shots = [];            // under way: { shot, hits, next, time, end, sum, shown, at }
+  let fresh = [];            // shots the browsers do not know yet
+  let waits = {};            // weapon -> seconds until it can be fired again, one for everybody together
+  let feet = new Set();      // blocks somebody stands on: machines leave them alone
 
-  // Returns what the browsers need to draw it, or null if it is not possible
-  function fireOrbital(slot, x, y, angle) {
-    if (!S.orbital || orbital || orbitalWait > 0 || won || ![x, y, angle].every(Number.isFinite)) return null;
-    x = clamp(x, 0, W);
-    y = clamp(y, 0, H);
-    angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
-    const width = orbitalWidthOf(level.orbital), { from, to } = orbitalPath(H, y, angle, width);
-    orbital = { shot: { slot, x, y, angle, width, tick }, cells: orbitalCells({ W, H }, x, y, angle, width), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
-    orbitalWait = S.orbital;
-    return orbital.shot;
+  const aimed = id => ARSENAL.AIMED.includes(id);
+  const waitOf = id => S[id] * S.cooling;
+  const ground = () => ({ W, H, block, ore });
+
+  function launch(shot) {
+    shot.tick = tick;
+    shots.push({ shot, hits: ARSENAL.hits(ground(), shot), next: 0, time: 0, end: ARSENAL.lasts(shot), sum: noGain(), shown: 0, at: 0 });
+    fresh.push(shot);
+    return shot;
   }
-  function updateOrbital(dt) {
-    orbitalWait = clamp(orbitalWait - dt, 0, S.orbital);
-    const o = orbital;
-    if (!o) return;
-    o.time += dt;
-    const part = (o.time - C.orbitalCharge) / C.orbitalBurn, front = o.from + (o.to - o.from) * part;
-    if (part < 0) return;
-    for (; o.next < o.cells.length && (part >= 1 || o.cells[o.next].along <= front); o.next++) {
-      const { i } = o.cells[o.next];
-      if (!block[i]) continue;
-      damage(i % W, i / W | 0, Infinity, o.shot.slot, o.sum);
-      o.at = i;
+  // One of the weapons that are aimed on the map. Returns the shot, or null if it is not possible.
+  function fire(slot, id, x, y, angle = 0) {
+    if (!aimed(id) || !S[id] || waits[id] > 0 || shots.some(o => o.shot.kind === id) || won || ![x, y, angle].every(Number.isFinite)) return null;
+    const shot = { ...ARSENAL.make(id, level[id]), slot, x: clamp(x, 0, W), y: clamp(y, 0, H), angle: id === 'orbital' ? clamp(angle, -C.orbitalAngle, C.orbitalAngle) : 0 };
+    if (id === 'meteor') shot.spots = ARSENAL.meteors(ground(), shot);
+    if (id === 'bolt') {
+      shot.spots = ARSENAL.chain(ground(), shot.x, shot.y, shot.size, shot.count);
+      if (!shot.spots.length) return null;   // no ore around: do not waste it
     }
-    o.shown += dt;
-    if (o.sum.gain > 0 && (part >= 1 || o.shown >= C.laserSum)) {   // like the laser: a few sums instead of a number per block
-      strikes.push({ slot: o.shot.slot, i: o.at, dir: [0, 1], ...o.sum, laser: true });
-      o.sum = noGain();
-      o.shown = 0;
+    waits[id] = waitOf(id);
+    return launch(shot);
+  }
+  // Dynamite: falls down from where the player is
+  function dropDynamite(slot) {
+    const p = players[slot];
+    if (!S.dynamite || !p.active || p.bomb > 0 || won) return null;
+    let y = Math.floor(p.y);
+    while (!solid(Math.floor(p.x), y + 1)) y++;
+    p.bomb = S.dynamite;
+    return launch({ ...ARSENAL.make('dynamite', level.dynamite), slot, x: p.x, y: y + 0.7, from: p.y });
+  }
+
+  function updateShots(dt) {
+    for (const id of Object.keys(waits)) waits[id] = clamp(waits[id] - dt, 0, waitOf(id));
+    if (!shots.length) return;
+    for (const o of shots) {
+      const { kind, slot } = o.shot, source = slot < 0 ? FROM_DRONES : slot, worth = ARMS[kind]?.pay ?? 1;
+      o.time += dt;
+      for (; o.next < o.hits.length && o.hits[o.next].at <= o.time; o.next++) {
+        const { i, power, share } = o.hits[o.next];
+        if (!block[i] || (slot < 0 && feet.has(i))) continue;
+        if (share) { hp[i] *= 1 - share; changes.set(i, hurtOf(i)); continue; }
+        damage(i % W, i / W | 0, power * hitPower(), source, o.sum, worth);
+        if (!block[i]) o.at = i;
+      }
+      o.shown += dt;
+      const over = o.next >= o.hits.length;
+      if (slot >= 0 && o.sum.gain > 0 && (over || o.shown >= C.laserSum)) {   // like the laser: a few sums instead of a number per block
+        strikes.push({ slot, i: o.at, dir: [0, 1], ...o.sum, laser: true });
+        o.sum = noGain();
+        o.shown = 0;
+      }
     }
-    if (o.time >= C.orbitalCharge + C.orbitalBurn + C.orbitalHold) orbital = null;
+    shots = shots.filter(o => o.time < o.end || o.next < o.hits.length);
+  }
+
+  /* ---------- Machines: mortar, satellites, drill worms. What they earn counts as automatic ---------- */
+
+  let mortarWait = 0;
+  const moles = [];          // { x, y, i: block it is after, -1 = none, cool, rest }
+
+  function findFeet() {
+    feet = new Set();
+    for (const p of present()) {
+      for (let x = Math.max(0, Math.floor(p.x - HW)); x <= p.x + HW && x < W; x++) {
+        let y = Math.max(0, Math.floor(p.y + HH));
+        while (y < H && !block[y * W + x]) y++;
+        if (y < H) feet.add(y * W + x);
+      }
+    }
+  }
+  // Which of these columns pays most per hit, -1 = all of them are empty
+  function bestColumn(columns) {
+    let best = -1, most = 0;
+    for (const x of columns) {
+      const i = colTop[x] * W + x;
+      if (colTop[x] >= H || feet.has(i)) continue;
+      const pay = baseValue(i) / Math.ceil(hp[i] / hitPower());
+      if (pay > most) { most = pay; best = x; }
+    }
+    return best;
+  }
+  function updateMortar(dt) {
+    mortarWait = Math.max(0, mortarWait - dt);
+    if (!S.mortar || mortarWait > 0) return;
+    const x = bestColumn(Array.from({ length: 16 }, () => Math.random() * W | 0));
+    if (x < 0) { mortarWait = 0.5; return; }
+    mortarWait = 60 / S.mortar;
+    launch({ ...ARSENAL.make('mortar', level.mortar), slot: -1, x: x + 0.5, y: colTop[x] + 0.5 });
+  }
+  function updateSatellites() {
+    const every = Math.max(1, Math.round(ARMS.satellite.every * PROTOCOL.TICKS));
+    for (let k = 0; k < S.satellite; k++) {
+      if ((tick + Math.round(k * every / S.satellite)) % every) continue;
+      const from = ARSENAL.satelliteX(k, S.satellite, tick * STEP, W), middle = Math.floor(from);
+      const x = bestColumn(Array.from({ length: 13 }, (_, n) => clamp(middle + n - 6, 0, W - 1)));
+      if (x >= 0) launch({ ...ARSENAL.make('satellite', level.satellite), slot: -1, x, y: colTop[x], from });
+    }
+  }
+
+  function syncMoles() {
+    while (moles.length < S.mole) moles.push({ x: C.mountainLeft + 1, y: H - 1.5, i: -1, cool: 0, rest: 0 });
+    moles.length = S.mole;
+  }
+  // Looks around at random: the best ore in sight, otherwise any rock, otherwise further away
+  function pickMoleTarget(m) {
+    let best = 0;
+    m.i = -1;
+    for (let n = 0; n < 60; n++) {
+      const x = Math.floor(m.x + (Math.random() - 0.5) * 2 * C.moleSight), y = Math.floor(m.y + (Math.random() - 0.5) * 2 * C.moleSight);
+      if (!minable(x, y) || feet.has(y * W + x)) continue;
+      const i = y * W + x, score = (ore[i] ? 10 : 1) * baseValue(i) / Math.ceil(hp[i] / (hitPower() * C.molePower)) / (4 + Math.hypot(x - m.x, y - m.y));
+      if (score > best) { best = score; m.i = i; }
+    }
+    if (m.i >= 0) return;
+    let way = Infinity;
+    for (let x = 0; x < W; x++) {
+      const i = colTop[x] * W + x, d = Math.abs(x - m.x);
+      if (colTop[x] < H && d < way && !feet.has(i)) { way = d; m.i = i; }
+    }
+  }
+  function updateMole(m, dt) {
+    m.cool = Math.max(-dt, m.cool - dt);
+    if (m.i < 0 || !block[m.i] || feet.has(m.i)) {
+      if (tick < m.rest) return;
+      pickMoleTarget(m);
+      if (m.i < 0) { m.rest = tick + 30; return; }
+    }
+    const dx = m.i % W + 0.5 - m.x, dy = (m.i / W | 0) + 0.5 - m.y, dist = Math.hypot(dx, dy) || 1;
+    const x = Math.floor(m.x + dx / dist * Math.min(dist, 0.9)), y = Math.floor(m.y + dy / dist * Math.min(dist, 0.9));
+    if (minable(x, y) && !feet.has(y * W + x)) {   // bites its way through
+      if (m.cool > 0) return;
+      m.cool += 1 / S.hitRate;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if (!feet.has((y + oy) * W + x + ox)) damage(x + ox, y + oy, hitPower() * C.molePower, FROM_DRONES, noGain());
+      }
+      return;
+    }
+    const step = Math.min(dist, C.moleSpeed * dt);
+    m.x += dx / dist * step;
+    m.y += dy / dist * step;
+  }
+  function updateMachines(dt) {
+    if (won) return;
+    updateMortar(dt);
+    updateSatellites();
+    for (const m of moles) updateMole(m, dt);
+  }
+  // Nothing is under way any more
+  function clearArsenal() {
+    shots = [];
+    fresh = [];
+    later = [];
+    feet = new Set();
+    mortarWait = moles.length = 0;
+    syncMoles();
   }
 
   function moveX(p, dx) {
@@ -552,8 +727,8 @@ module.exports = function createGame(saved) {
     refreshStats();
     drones.length = 0;   // they all start again from the players
     syncDrones();
-    orbital = null;
-    orbitalWait = clamp(orbitalWait, 0, S.orbital);
+    clearArsenal();
+    for (const id of Object.keys(waits)) waits[id] = clamp(waits[id], 0, waitOf(id));
     strikes = [];
     changes = new Map();
     for (const old of known.values()) if (!fits) { old.x = C.spawnX + 2; old.y = H - HH - EPS; }
@@ -569,11 +744,11 @@ module.exports = function createGame(saved) {
     won = cheat = false;
     Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
     Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
-    orbital = null;
-    orbitalWait = 0;
+    waits = {};
     buildWorld(map);
     refreshStats();
     syncDrones();
+    clearArsenal();
     known.clear();
     for (const p of players) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active });
     strikes = [];
@@ -590,7 +765,10 @@ module.exports = function createGame(saved) {
     keepVisible();
     keepFooting();
     for (const d of drones) updateDrone(d, STEP);
-    updateOrbital(STEP);
+    findFeet();
+    updateMachines(STEP);
+    updateShots(STEP);
+    updateLater();
     if (tick % PROTOCOL.TICKS) return;
     earnedMarks.push(earned);
     earnedMarks.splice(0, earnedMarks.length - C.rateSeconds - 1);
@@ -606,7 +784,7 @@ module.exports = function createGame(saved) {
 
   // Everybody's position plus everything that happened since the last call
   function snapshot() {
-    const buffer = PROTOCOL.encodeSnapshot({ tick, players: present(), drones, strikes, changes });
+    const buffer = PROTOCOL.encodeSnapshot({ tick, players: present(), drones, moles, strikes, changes });
     strikes = [];
     changes = new Map();
     for (const d of drones) d.shot = false;
@@ -618,6 +796,7 @@ module.exports = function createGame(saved) {
     load(saved);
     refreshStats();
     syncDrones();
+    clearArsenal();
   }
 
   return {
@@ -625,13 +804,15 @@ module.exports = function createGame(saved) {
     setCheat(on) { cheat = on; },
     count: () => present().length,
     world,
-    fireOrbital,
-    orbital: () => orbital && orbital.shot,
-    state: () => ({ money, rate, playTime, level, cheat, won, orbitalWait }),
+    fire, dropDynamite,
+    shots: () => shots.map(o => o.shot),
+    newShots() { const list = fresh; fresh = []; return list; },
+    state: () => ({ money, rate, playTime, level, cheat, won, waits, bombs: players.map(p => p.bomb) }),
     income: () => ({ playTime, series: { recent: barsOf(income.recent), all: income.all } }),
     replay: () => ({ times: packTimes(), trail }),
     get mined() { return minedBlocks; },
     get drones() { return drones; },
+    get moles() { return moles; },
     get players() { return players; },
   };
 };

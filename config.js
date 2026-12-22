@@ -48,6 +48,15 @@ const CONFIG = {
   orbitalColor: '#2bff5a',
   quake: 14,              // pixels the picture shakes at most (orbital strike, end of the game), 0 = never
 
+  // Automation and bonuses, see ARMS for the weapons
+  mortarX: 27.5,          // where the mortar stands
+  moleSpeed: 6,           // blocks/s a drill worm crawls where nothing is in its way
+  molePower: 3,           // damage compared to a hit of the players, on 3 x 3 blocks
+  moleSight: 30,          // blocks around it in which it looks for ore
+  rushTime: 8,            // seconds of mining until the rush is complete
+  rushFade: 2.5,          // seconds without mining until it is gone
+  nestMax: 60,            // blocks one vein takes at most
+
   // Chat
   chatLength: 200,        // characters per message
   chatKept: 30,           // messages somebody who joins still gets to see
@@ -154,7 +163,7 @@ const COLORS = [...PLAYERS, ...MORE_COLORS];
    Neighbouring colours were checked for colour vision deficiencies. */
 const SOURCES = [
   ...PLAYERS.map((p, i) => ({ name: `Spieler ${i + 1}`, color: p.chart })),
-  { name: 'Drohnen',    color: '#0f97a3' },
+  { name: 'Automatik',  color: '#0f97a3' },
   { name: 'Glücksfund', color: '#a071d6' },
 ];
 const FROM_DRONES = PLAYERS.length, FROM_LUCK = FROM_DRONES + 1;
@@ -208,6 +217,22 @@ function orbitalCells({ W, H }, x, y, angle, width) {
   }
   return cells.sort((a, b) => a.along - b.along);
 }
+
+/* ---------- Arsenal ----------
+   The weapons apart from the orbital strike (that one is in CONFIG). arsenal.js says what they hit.
+   size = radius in blocks on level 1, grow = more of it per level. power = damage compared to a hit of the players, without it everything breaks.
+   delay = seconds until it hits, time = how long it goes on. shake: 0 to 1. The value of the upgrade is the loading time. */
+const ARMS = {
+  dynamite:  { size: 2.5, grow: 0.5, power: 12, delay: 1.5, shake: 0.35, color: '#6fe0e4' },
+  bunker:    { size: 5, grow: 1, delay: 1.3, shake: 0.9, color: '#6fe0e4' },
+  frost:     { size: 14, grow: 3, power: 0.85, delay: 1, shake: 0.25, color: '#8fdcff' },                        // power = share of the hardness that is lost
+  meteor:    { size: 3.5, grow: 0.5, power: 25, pay: 3, delay: 1, time: 6, count: 20, more: 5, width: 90, shake: 0.4, color: '#a9c7ff' },   // width = of the strip
+  bolt:      { size: 14, grow: 0, delay: 0.5, time: 0.04, count: 30, more: 15, shake: 0.3, color: '#4f7dff' },   // size = how far it jumps, time = per jump
+  blackhole: { size: 10, grow: 2, pay: 2, delay: 0.8, time: 5, shake: 0.35, color: '#a071d6' },                  // pay = value of the blocks in it
+  saw:       { size: 3, grow: 1, delay: 0.8, time: 7, shake: 0.4, color: '#a9bac6' },                             // size = height of the cut
+  mortar:    { size: 2.2, grow: 0.3, power: 8, delay: 1.6, shake: 0, color: '#6fe0e4' },
+  satellite: { size: 16, grow: 0, power: 15, delay: 0.4, width: 2, every: 8, speed: 5, shake: 0, color: '#6fe0e4' },   // size = depth of the shaft, every = seconds between two shots
+};
 
 /* ---------- Upgrades ----------
    One upgrade = one variable.
@@ -278,6 +303,38 @@ const UPGRADES = [
     kind: 'add', from: 0.1, step: 0.1, show: v => '+ ' + pct(v),     max: 9,  cost: 100,  growth: 3.8,
     needs: ['valueMult', 2], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 
+  // Arsenal. The value of a weapon is its loading time.
+  { id: 'dynamite',   group: 'Arsenal', name: 'Dynamit',       info: 'Taste Q (Spieler 2: Num , oder rechte Umschalttaste) legt eine Stange ab, die kurz darauf einen Krater sprengt. Jeder hat seine eigene. Mit jeder Stufe wird der Krater größer.',
+    kind: 'unlock', from: 14, step: -2, show: v => v ? num(v) + ' s' : 'keins', max: 5, cost: 400, growth: 3.2,
+    needs: ['toolPower', 1], at: [2, 1], icon: 'M6 10h9v11H6zM10.5 10V6.500c0-2 1.5-3 4-3M17.5 3l2-1M18 5.500h2.5' },
+  { id: 'bunker',     group: 'Arsenal', name: 'Bunkerbrecher', info: 'Taste 2: Die Rakete explodiert erst tief im Berg, genau an dem Punkt, den ihr auf der Karte wählt, und zerstört dort jedes Gestein. Mit jeder Stufe wird die Explosion größer.',
+    kind: 'unlock', from: 75, step: -9, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 5, cost: 40000, growth: 2.6,
+    needs: ['dynamite', 3], at: [1, 1], icon: 'M12 22c-3-3-4-6-4-10h8c0 4-1 7-4 10zM8 12V5l4-3 4 3v7M8 9H4l4-4M16 9h4l-4-4' },
+  { id: 'frost',      group: 'Arsenal', name: 'Kältebombe',    info: 'Taste 3: Macht Gestein in einem großen Kreis spröde. Es bricht nicht, verliert aber 85 % seiner Härte. Gut vor allem, was danach kommt.',
+    kind: 'unlock', from: 110, step: -12, show: v => v ? num(v, 0) + ' s' : 'keine', max: 5, cost: 120000, growth: 2.4,
+    needs: ['bunker', 1], at: [0, 0], icon: 'M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17M9 3.500l3 3 3-3M9 20.500l3-3 3 3' },
+  { id: 'meteor',     group: 'Arsenal', name: 'Meteore',       info: 'Taste 4: Ein Schauer aus Meteoriten geht auf einem breiten Streifen nieder, jeder schlägt einen Krater. Was sie zerstören, zahlt dreifach. Mit jeder Stufe werden es mehr und größere.',
+    kind: 'unlock', from: 150, step: -18, show: v => v ? num(v, 0) + ' s' : 'keine', max: 5, cost: 60000, growth: 2.4,
+    needs: ['splash', 2], at: [5, 0], icon: 'M8.5 21a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM13 10l8-8M15 15l6-6M8 7.500l5-5' },
+  { id: 'bolt',       group: 'Arsenal', name: 'Kettenblitz',   info: 'Taste 5: Springt von Erz zu Erz und holt nur die heraus, egal wie hart. Mit jeder Stufe springt er weiter.',
+    kind: 'unlock', from: 130, step: -16, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 5, cost: 300000, growth: 2.3,
+    needs: ['meteor', 1], at: [6, 0], icon: 'M4 2.500l5 6-3 2 6 5-2 2 5 4M9 8.500l6-3 5 4M12 15.500l8-1' },
+  { id: 'blackhole',  group: 'Arsenal', name: 'Schwarzes Loch', info: 'Taste 6: Verschluckt alles in einem Kreis, von innen nach außen. Jeder Block darin zahlt doppelt.',
+    kind: 'unlock', from: 200, step: -24, show: v => v ? num(v, 0) + ' s' : 'keins', max: 5, cost: 1200000, growth: 1.9,
+    needs: ['vein', 2], at: [6, 2], icon: 'M12 15.500a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 14c4 5.5 17 5.5 20-2M22 10C18 4.5 5 4.5 2 12' },
+  { id: 'saw',        group: 'Arsenal', name: 'Riesensäge',    info: 'Taste 7: Schneidet auf der gewählten Höhe von links nach rechts durch den ganzen Berg. Mit jeder Stufe wird der Schnitt höher.',
+    kind: 'unlock', from: 260, step: -32, show: v => v ? num(v, 0) + ' s' : 'keine', max: 5, cost: 1000000, growth: 1.8,
+    needs: ['satellite', 1], at: [6, 4], icon: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 13.500a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 5l2.5-3M19 12l3 2.500M12 19l-2.5 3M5 12l-3-2.5' },
+  { id: 'cooling',    group: 'Arsenal', name: 'Kühlung',       info: 'Alle Waffen auf den Tasten 1 bis 7 laden schneller.',
+    kind: 'mul', from: 1, step: 0.9, show: v => '− ' + pct(1 - v),  max: 5, cost: 800000, growth: 1.9,
+    needs: ['blackhole', 1], at: [6, 3], icon: 'M10 13.500V5a2 2 0 0 1 4 0v8.500a4.5 4.5 0 1 1-4 0zM12 17V9M18 5h3M18 9h3' },
+  { id: 'rush',       group: 'Abbau', name: 'Rausch',          info: 'Wer ohne Pause abbaut, wird 8 Sekunden lang immer schneller. Der Wert ist das zusätzliche Tempo am Ende. Gilt auch für den Laserbohrer.',
+    kind: 'add', from: 0, step: 0.1, show: v => '+ ' + pct(v),       max: 8, cost: 3000, growth: 2.2,
+    needs: ['hitRate', 2], at: [1, 0], icon: 'M3 17.500l5-5 4 3 8-9M14 6.500h6v6' },
+  { id: 'vein',       group: 'Wirtschaft', name: 'Aderbruch',  info: 'Chance, dass ein Erz sein ganzes Nest mitreißt.',
+    kind: 'add', from: 0, step: 0.1, show: pct,                    max: 5, cost: 5000, growth: 4,
+    needs: ['luck', 2], at: [6, 1], icon: 'M12 3l4 4-4 4-4-4zM6 12l3.5 3.500L6 19l-3.5-3.500zM18 12l3.5 3.500L18 19l-3.5-3.500z' },
+
   // Automation
   { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen tragen den Berg selbstständig von oben ab.',
     kind: 'add', from: 0, step: 1, show: v => num(v),            max: 150, cost: 200, growth: 1.062,
@@ -291,6 +348,18 @@ const UPGRADES = [
   { id: 'droneSense', group: 'Automatisierung', name: 'Zielsuche',      info: 'So viele eurer Drohnen nehmen immer den Block in der Umgebung, der am meisten einbringt.',
     kind: 'add', from: 0, step: 0.2, show: pct,                    max: 5,  cost: 10000, growth: 6,
     needs: ['droneCount', 3], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
+  { id: 'mole',       group: 'Automatisierung', name: 'Bohrwürmer',     info: 'Fressen sich im Inneren des Bergs von Erz zu Erz und lassen Tunnel zurück.',
+    kind: 'add', from: 0, step: 1, show: v => num(v),            max: 5, cost: 8000, growth: 5,
+    needs: ['droneCount', 5], at: [2, 3], icon: 'M2 16.5c4.5 0 4.5-8 8.5-8s3 6 6.5 6M17 11l5 3.5-5 3.5zM2 13v7' },
+  { id: 'mortar',     group: 'Automatisierung', name: 'Mörser',         info: 'Steht am Fuß des Bergs und schießt von selbst auf Stellen, die sich lohnen. Der Wert sind die Schüsse pro Minute.',
+    kind: 'unlock', from: 6, step: 6, show: v => v ? num(v) + ' /min' : 'keiner', max: 6, cost: 3000, growth: 4,
+    needs: ['droneCount', 3], at: [4, 3], icon: 'M3 21h15M6 21l2-5M14 21l-2-5M6 14.5L14.5 6l3.5 3.5L9.5 18zM19 5l2-2' },
+  { id: 'satellite',  group: 'Automatisierung', name: 'Satelliten',     info: 'Fliegen über dem Berg hin und her und brennen alle 8 Sekunden einen Schacht hinein.',
+    kind: 'add', from: 0, step: 1, show: v => num(v),            max: 4, cost: 100000, growth: 4,
+    needs: ['droneSpeed', 3], at: [5, 4], icon: 'M9 8h6v6H9zM2 9h7M2 13h7M2 9v4M15 9h7M15 13h7M22 9v4M12 14v7' },
+  { id: 'nano',       group: 'Automatisierung', name: 'Nanobots',       info: 'Chance, dass ein Block beim Zerbrechen einen Nachbarn mitreißt, und der vielleicht den nächsten.',
+    kind: 'add', from: 0, step: 0.05, show: pct,                   max: 5, cost: 50000, growth: 4,
+    needs: ['dronePower', 3], at: [1, 4], icon: 'M5 5h4v4H5zM15 4h5v5h-5zM4 15h5v5H4zM14 14h4v4h-4zM9 7h6M7 9v6M9 17h5M17 9v5' },
 ];
 
 const KINDS = {
