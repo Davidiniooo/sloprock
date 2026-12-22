@@ -160,12 +160,14 @@
     <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
       <header>
         <h1>Neues Spiel</h1>
-        <button class="close" type="button">Abbrechen <kbd>Esc</kbd></button>
+        <button id="voteCancel" type="button">Für alle abbrechen</button>
       </header>
-      <div id="mapChoice" role="group" aria-label="Größe des Bergs"></div>
+      <ul id="lobby" aria-label="Wer dabei ist"></ul>
+      <div id="mapChoice" role="group" aria-label="Eure Stimme für die Größe des Bergs"></div>
       <footer>
         <p>Startet für alle neu. Geld, Upgrades und der jetzige Berg gehen verloren.</p>
-        <button id="startGame" type="button">Spiel starten</button>
+        <span id="voteState" role="status"></span>
+        <button id="voteStart" type="button">Nicht länger warten</button>
       </footer>
     </section>
 

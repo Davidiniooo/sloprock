@@ -12,8 +12,9 @@
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names }   name { p, name }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   tune { draft }   reset { map }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
-   Messages to the browser: hello, building, map, places, names, state, orbital, income, replay, chat, note, notes,
+     maxAll   tune { draft }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+     voteOpen   vote { p, map }   voteStart   voteCancel   (new game, see below)
+   Messages to the browser: hello, vote, building, map, places, names, state, orbital, income, replay, chat, note, notes,
    notesChanged, tuning, tuned, stats, full (JSON) and the binary
    ones in protocol.js.
 
@@ -199,7 +200,7 @@ function join(ws, { id, two, names: wanted }) {
   me.names = Array.isArray(wanted) ? wanted.slice(0, 2) : [];
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
-  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names });
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
   sendNames();
@@ -220,6 +221,60 @@ const sendNames = () => broadcast(JSON.stringify({ t: 'names', names }));
 function leave(slot) {
   game.leave(slot);
   names[slot] = null;
+  if (vote) { vote.votes[slot] = null; checkVote(); }
+}
+
+/* ---------- New game: everybody votes for a map ----------
+
+   Anybody can open the vote, then all browsers show it. Once everybody has voted, or somebody does
+   not want to wait any longer, the countdown runs. Votes may still change until it ends. */
+
+let vote = null;   // { votes: map id or null for each slot, end: when the countdown ends, 0 = not running }, null = no vote
+let voteTimer = 0;
+const voteNow = () => vote && { votes: vote.votes, left: vote.end ? Math.max(0, vote.end - performance.now()) : null };
+const sendVote = () => broadcast(JSON.stringify({ t: 'vote', vote: voteNow() }));
+
+function startCountdown() {
+  if (!vote || vote.end || !vote.votes.some(Boolean)) return;
+  vote.end = performance.now() + CONFIG.voteSeconds * 1000;
+  voteTimer = setTimeout(finishVote, CONFIG.voteSeconds * 1000);
+}
+function closeVote() {
+  clearTimeout(voteTimer);
+  vote = null;
+  sendVote();
+}
+// After every change of votes or players
+function checkVote() {
+  if (!vote) return;
+  const slots = [...connections].flatMap(c => c.slots);
+  if (!slots.length) { closeVote(); return; }
+  if (slots.every(slot => vote.votes[slot])) startCountdown();
+  else if (vote.end && !vote.votes.some(Boolean)) {   // whoever voted has left
+    clearTimeout(voteTimer);
+    vote.end = 0;
+  }
+  sendVote();
+}
+function finishVote() {
+  const counts = MAPS.map(m => vote.votes.filter(v => v === m.id).length), most = Math.max(...counts);
+  const first = MAPS.filter((_, i) => counts[i] === most), map = first[crypto.randomInt(first.length)];
+  closeVote();
+  if (first.length > 1) broadcast(JSON.stringify({ t: 'chat', slot: null, text: `Gleichstand, das Los entscheidet: ${map.name}` }));
+  restart(map.id);
+}
+function restart(map) {
+  broadcast(JSON.stringify({ t: 'building' }));   // a large mountain takes a moment, here and in the browsers
+  unsaved = true;
+  saveNow();
+  // One step back, in case somebody restarted by accident
+  if (fs.existsSync(SAVE)) fs.copyFileSync(SAVE, path.join(DATA, 'save-before-restart.json'));
+  game.reset(map);
+  unsaved = true;
+  saveNow();
+  broadcast(JSON.stringify({ t: 'map', map: MOUNTAIN.id }));
+  broadcast(game.world());
+  sendState();
 }
 
 /* ---------- Chat: only in memory, gone after a restart of the server ---------- */
@@ -315,6 +370,8 @@ function tune(me, draft) {
 }
 
 const STATS = ['fps', 'frame', 'gap', 'ping'];
+// p comes from the browser: anything but 0 or 1 must not lead to the place of somebody else
+const slotOf = (me, p) => p === 0 || p === 1 ? me.slots[p] : undefined;
 const HANDLERS = {
   chat(me, { text }) { say(me, text); },
   note(me, { text }) { takeNote(me, text); },
@@ -323,41 +380,46 @@ const HANDLERS = {
   notes(me) {
     notes.list().then(list => send(me.ws, { t: 'notes', list }), error => console.error(`Notes: ${error.message}`));
   },
-  name(me, { p, name }) { if (me.slots[p] !== undefined && mayWrite(me, 'name')) { setName(me, p, name); sendNames(); } },
+  name(me, { p, name }) { if (slotOf(me, p) !== undefined && mayWrite(me, 'name')) { setName(me, p, name); sendNames(); } },
   stats(me, m) {
     if (!STATS.every(k => Number.isFinite(m[k]) && m[k] >= 0) || !Number.isFinite(m.at)) return;
     monitor.report(me.slots[0], { fps: m.fps, frame: m.frame, gap: m.gap, ping: m.ping, paused: m.paused === true }, me.ws.line);
     send(me.ws, { t: 'stats', at: m.at, server: Math.round(monitor.hang()) });
   },
-  keys(me, { p, k }) { if (me.slots[p] !== undefined && Number.isInteger(k)) game.setKeys(me.slots[p], k); },
+  keys(me, { p, k }) { if (slotOf(me, p) !== undefined && Number.isInteger(k)) game.setKeys(me.slots[p], k); },
   two(me, { on }) {
     if (on === true) addSecond(me);
     else if (me.slots.length > 1) leave(me.slots.pop());
     send(me.ws, { t: 'places', slots: me.slots });
     sendNames();
+    checkVote();   // one more or one less to wait for
   },
-  buy(me, { p, id }) { if (me.slots[p] !== undefined && game.buy(me.slots[p], id)) sendState(); },
+  buy(me, { p, id }) { if (slotOf(me, p) !== undefined && game.buy(me.slots[p], id)) sendState(); },
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
   tune(me, { draft }) { tune(me, draft); },
   orbital(me, { p, x, y, angle }) {
-    const shot = me.slots[p] === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
+    const shot = slotOf(me, p) === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
     if (!shot) return;
     broadcast(JSON.stringify({ t: 'orbital', ...shot }));
     sendState();
   },
-  reset(me, { map }) {
-    broadcast(JSON.stringify({ t: 'building' }));   // a large mountain takes a moment, here and in the browsers
-    unsaved = true;
-    saveNow();
-    // One step back, in case somebody restarted by accident
-    if (fs.existsSync(SAVE)) fs.copyFileSync(SAVE, path.join(DATA, 'save-before-restart.json'));
-    game.reset(MAPS.some(m => m.id === map) ? map : undefined);
-    unsaved = true;
-    saveNow();
-    broadcast(JSON.stringify({ t: 'map', map: MOUNTAIN.id }));
-    broadcast(game.world());
-    sendState();
+  voteOpen(me) {
+    if (vote || !mayWrite(me, 'vote')) return;
+    vote = { votes: PLAYERS.map(() => null), end: 0 };
+    sendVote();
+  },
+  vote(me, { p, map }) {
+    const slot = slotOf(me, p);
+    if (!vote || slot === undefined || vote.votes[slot] === map || !MAPS.some(m => m.id === map)) return;
+    vote.votes[slot] = map;
+    checkVote();
+  },
+  voteStart() { if (vote && !vote.end) { startCountdown(); sendVote(); } },
+  voteCancel(me) {
+    if (!vote) return;
+    closeVote();
+    broadcast(JSON.stringify({ t: 'chat', slot: null, text: `${nameOf(me.slots[0])} hat das neue Spiel abgebrochen.` }));
   },
   income(me) { send(me.ws, { t: 'income', ...game.income() }); },
   replay(me) { send(me.ws, { t: 'replay', ...game.replay() }); },

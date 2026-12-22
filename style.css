@@ -64,7 +64,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #startGame {
+#shopButton, #mapButton, .close, #ranges button, #zoom button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #voteStart, #voteCancel {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -350,11 +350,24 @@ button:disabled { opacity: .45; cursor: default; }
 #aimAngle { flex: 0 1 320px; min-width: 120px; accent-color: var(--ink); }
 #aimDegrees { min-width: 44px; font-weight: 600; }
 #aimHits { color: var(--muted); }
-#aimFire, #startGame { margin-left: auto; background: var(--ink); color: #fff; }
-#aimFire:not(:disabled):hover, #startGame:hover { background: #2a3d4d; }
-#startGame { padding: 12px 22px; font-size: 19px; }
+#aimFire, #voteStart { margin-left: auto; background: var(--ink); color: #fff; }
+#aimFire:not(:disabled):hover, #voteStart:hover { background: #2a3d4d; }
 
-/* New game: one card per size, the chosen one framed */
+/* New game: who is there, and one card per size, the own vote framed */
+#voteCancel { margin-left: auto; }
+#lobby { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+#lobby li { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 12px; min-width: 170px; padding: 10px 14px 10px 12px; border-radius: 8px; background: var(--sky); font-size: 17px; }
+#lobby li[hidden] { display: none; }
+#lobby .turn { box-shadow: inset 0 0 0 2px var(--ink); }
+#lobby .figure { grid-row: span 2; width: 34px; }
+#lobby input { width: 150px; padding: 2px 8px; border: 1px solid #9fb1be; border-radius: 4px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; }
+#lobby input:focus { border-color: var(--ink); }
+#lobby small { color: var(--muted); font-size: 14px; }
+#mapChoice .votes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 26px; margin-top: 8px; color: var(--ink); }
+#mapChoice .votes .figure { width: 18px; margin: 0; }
+#voteState { margin-left: auto; font-size: 19px; }
+#voteState.soon { font-weight: 600; }
+#voteState + #voteStart { margin-left: 0; }
 #mapChoice { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-content: center; gap: 16px; }
 #mapChoice button { display: grid; gap: 3px; padding: 18px; border: 0; border-radius: 8px; background: var(--sky); color: var(--muted); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
 #mapChoice button:hover { background: #d0dce4; }

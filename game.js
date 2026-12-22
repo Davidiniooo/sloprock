@@ -199,6 +199,7 @@
       shift = null;
       delay = DELAY_MIN + DELAY_SPARE;
       names = m.names;
+      showVote(null);
       sentKeys.fill(0);
       wasOver = null;
       showNotice(null);
@@ -206,8 +207,10 @@
       setPlaces(m.slots);
       showHistory(m.chat);
       restartLag();
-      if (editor.wasOpen && !editorOpen) showWindow('editor');   // the page was loaded again because of new values
+      if (m.vote) showVote(m.vote);
+      else if (editor.wasOpen && !editorOpen) showWindow('editor');   // the page was loaded again because of new values
     },
+    vote(m) { showVote(m.vote); },
     building() { showNotice('Der Berg wird aufgebaut …'); },
     map(m) {
       changeMap(m.map);
@@ -573,6 +576,11 @@
         if (cam.k < 0.02) cam.left = a.x <= b.x ? 0 : 1;
       }
       want = cam.split ? sMax * 0.75 : clamp(fit, sMin, sMax);
+    } else if (cam.split || cam.k > 0) {   // the second player was removed: at once, there is no other half to move
+      cam.split = false;
+      cam.k = cam.flash = 0;
+      cam.x = cam.own[0].x;
+      cam.y = cam.own[0].y;
     }
     cam.s = lerp(cam.s, want, slow);
     cam.x = lerp(cam.x, mx, ease);
@@ -1275,9 +1283,12 @@
   $('aimAngle').addEventListener('change', () => $('aimAngle').blur());   // gives the keys back
   $('aimFire').addEventListener('click', e => { fireOrbital(); if (e.detail) $('aimFire').blur(); });
 
-  /* ---------- New game: choose the size of the mountain ---------- */
+  /* ---------- New game: everybody votes for the size of the mountain ----------
 
-  let chosenMap = null;
+     The server runs the vote. While there is one, everybody sees this window and no other. */
+
+  let vote = null;       // votes: map id or null for each slot, end: when the countdown ends on our clock, null = not running
+  let voter = 0;         // which of the players at this browser votes with the next click
   function buildMapChoice() {
     const shapes = MAPS.map(mountainShape), widest = Math.max(...shapes.map(m => m.W)), highest = Math.max(...shapes.map(m => m.H));
     MAPS.forEach((m, k) => {
@@ -1288,24 +1299,88 @@
       const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, el);
       const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
       svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }, picture);
-      for (const [tag, text] of [['b', m.name], ['span', `${heights.reduce((a, v) => a + v, 0).toLocaleString('de-DE')} Blöcke`], ['span', m.info]]) {
+      for (const [tag, text] of [['b', m.name], ['span', `${heights.reduce((a, v) => a + v, 0).toLocaleString('de-DE')} Blöcke`], ['span', m.info], ['span', '']]) {
         const part = document.createElement(tag);
         part.textContent = text;
         el.append(part);
       }
-      el.addEventListener('click', () => chooseMap(m.id));
+      el.lastChild.className = 'votes';
+      el.addEventListener('click', () => {
+        send({ t: 'vote', p: voter, map: m.id });
+        // With two at this browser it is the other one's turn, if there is no vote from there yet
+        if (two() && vote && !vote.votes[players[1 - voter].slot]) voter = 1 - voter;
+        updateVote();
+      });
       $('mapChoice').append(el);
     });
   }
-  function chooseMap(id) {
-    chosenMap = id;
-    for (const el of $('mapChoice').children) el.setAttribute('aria-pressed', String(el.dataset.map === id));
+  // The player as in the game, without anything in the hand
+  function figure(color) {
+    const e = svg('svg', { viewBox: '0 0 30 36', class: 'figure', 'aria-hidden': 'true' });
+    svg('rect', { width: 30, height: 36, rx: 7, fill: color }, e);
+    for (const x of [10, 19]) svg('rect', { x, y: 11, width: 4.5, height: 7, fill: INK }, e);
+    return e;
   }
-  $('startGame').addEventListener('click', () => {
-    if (!send({ t: 'reset', map: chosenMap })) return;
-    showWindow(null);
-  });
-  for (const id of ['newGameButton', 'winNew', 'replayNew']) $(id).addEventListener('click', () => showWindow('newGame'));
+  // One place per slot. Those at this browser have a field for the name instead of only the name.
+  function buildLobby() {
+    PLAYERS.forEach(({ color }, slot) => {
+      const li = document.createElement('li'), name = document.createElement('span'), input = document.createElement('input'), state = document.createElement('small');
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.setAttribute('aria-label', 'Euer Name');
+      const mine = () => players.findIndex(p => p.slot === slot);
+      nameField(input, mine);
+      input.addEventListener('focus', () => { voter = Math.max(0, mine()); updateVote(); });
+      li.append(figure(color), name, input, state);
+      li.addEventListener('click', () => { if (mine() >= 0) { voter = mine(); updateVote(); } });
+      $('lobby').append(li);
+    });
+  }
+  function showVote(v) {
+    const before = vote;
+    vote = v && { votes: v.votes, end: v.left === null ? null : performance.now() + v.left };
+    if (vote && !before) {
+      voter = 0;
+      if (!$('chatForm').hidden) closeChat();
+      showWindow('newGame');
+    } else if (!vote && before) {
+      if ($('newGame').contains(document.activeElement)) document.activeElement.blur();   // keeps a name that is being typed
+      showWindow(null);
+    }
+    updateVote();
+  }
+  function updateVote() {
+    if (!vote) return;
+    const crowd = people.filter(p => p.active || players.includes(p)), missing = crowd.filter(p => !vote.votes[p.slot]);
+    if (!two()) voter = 0;
+    [...$('lobby').children].forEach((li, slot) => {
+      const [, name, input, state] = li.children, p = players.findIndex(q => q.slot === slot), map = MAPS.find(m => m.id === vote.votes[slot]);
+      li.hidden = !crowd.includes(people[slot]);
+      li.classList.toggle('turn', two() && p === voter);
+      name.hidden = p >= 0;
+      input.hidden = p < 0;
+      setText(name, nameOf(slot));
+      setText(state, map ? map.name : two() && p === voter ? 'wählt jetzt' : 'überlegt noch');
+      if (p >= 0) showName(input, p);
+    });
+    const counts = MAPS.map(m => vote.votes.filter(v => v === m.id).length), most = Math.max(...counts), own = players[voter];
+    [...$('mapChoice').children].forEach((el, k) => {
+      el.setAttribute('aria-pressed', String(vote.votes[own.slot] === MAPS[k].id));
+      const list = vote.votes.map((v, slot) => v === MAPS[k].id ? slot : -1).filter(slot => slot >= 0), row = el.lastChild;
+      if (row.dataset.list === list.join()) return;
+      row.dataset.list = list.join();
+      row.replaceChildren(...list.map(slot => figure(PLAYERS[slot].color)), list.length ? `${list.length} ${list.length === 1 ? 'Stimme' : 'Stimmen'}` : '');
+    });
+    const tie = most > 0 && counts.filter(n => n === most).length > 1;
+    const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? 'Klickt auf eine Karte, um abzustimmen.'
+      : `Noch ${missing.length} ${missing.length === 1 ? 'Stimme fehlt' : 'Stimmen fehlen'}.`;
+    setText($('voteState'), vote.end === null ? waiting : `Es geht los in ${Math.max(1, Math.ceil((vote.end - performance.now()) / 1000))}${tie ? '. Gleichstand, das Los entscheidet' : ''}`);
+    $('voteState').classList.toggle('soon', vote.end !== null);
+    $('voteStart').hidden = vote.end !== null || !most || !missing.length;
+  }
+  $('voteStart').addEventListener('click', () => send({ t: 'voteStart' }));
+  $('voteCancel').addEventListener('click', () => { if (!send({ t: 'voteCancel' })) showVote(null); });
+  for (const id of ['newGameButton', 'winNew', 'replayNew']) $(id).addEventListener('click', () => send({ t: 'voteOpen' }));
 
   /* ---------- Income chart ---------- */
 
@@ -1454,7 +1529,7 @@
   function svg(tag, attributes, parent) {
     const el = document.createElementNS(SVG, tag);
     for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
-    parent.append(el);
+    parent?.append(el);
     return el;
   }
   function buildTree() {
@@ -1564,12 +1639,12 @@
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
+    if (vote) id = 'newGame';   // stays until the vote is over
     for (const [win, button] of Object.entries(WINDOWS)) {
       $(win).hidden = win !== id;
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
     }
     if (['menu', 'orbital', 'newGame'].includes(id)) releaseKeys();
-    if (id === 'newGame') chooseMap(MOUNTAIN.id);
     if (id === 'editor') { releaseKeys(); if (!editorOpen) editor.opened(); } else if (editorOpen) editor.closed();
     editorOpen = id === 'editor';
     if (id === 'shop') releaseKeys(buyer);   // the keys belong to the skill tree now
@@ -1647,6 +1722,7 @@
   const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && document.activeElement.type !== 'range' && !document.activeElement.closest('[hidden]');
 
   function openChat() {
+    if (vote) return;
     if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen', 'orbital', 'newGame', 'editor'].some(isOpen)) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
@@ -1701,22 +1777,28 @@
 
   /* ---------- Names ---------- */
 
-  NAME_KEYS.forEach((key, p) => {
-    const input = $(`nameInput${p + 1}`);
+  // Names of the one or two at this browser. There are fields for them in the menu and where one votes.
+  const ownNames = NAME_KEYS.map(key => stored(browser, key) || '');
+  function rename(p, text) {
+    if (text.trim() === ownNames[p]) return;
+    ownNames[p] = text.trim();
+    keep(browser, NAME_KEYS[p], ownNames[p]);
+    send({ t: 'name', p, name: ownNames[p] });
+  }
+  function showName(input, p) {
+    if (input !== document.activeElement && input.value !== ownNames[p]) input.value = ownNames[p];
+    input.placeholder = `Spieler ${players[p].slot + 1}`;
+  }
+  // which() tells whose name it is: 0 or 1, less than 0 = nobody at this browser
+  function nameField(input, which) {
+    const commit = () => { if (which() >= 0) rename(which(), input.value); };
     input.maxLength = C.nameLength;
-    input.value = stored(browser, key) || '';
-    let last = input.value;
-    const commit = () => {
-      if (input.value === last) return;
-      last = input.value;
-      keep(browser, key, input.value.trim());
-      send({ t: 'name', p, name: input.value });
-    };
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', e => {
       if (!e.isComposing && ['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) { e.stopPropagation(); e.preventDefault(); commit(); input.blur(); }
     });
-  });
+  }
+  NAME_KEYS.forEach((_, p) => nameField($(`nameInput${p + 1}`), () => p));
 
   /* ---------- Developer notes: the server adds time, position and progress and writes them to a file ---------- */
 
@@ -1920,6 +2002,7 @@
     setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)}` : ''));
     setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
     updateMenu();
+    updateVote();
     updateLag();
     $('intro').hidden = minedBlocks >= 8;
     $('orbitalButton').hidden = !S.orbital;
@@ -1946,8 +2029,8 @@
     $('colorTwo').style.background = players[1].color;
     $('colorTwo').hidden = !second;
     $('nameInput2').hidden = !second;
-    $('nameInput1').placeholder = `Spieler ${players[0].slot + 1}`;
-    $('nameInput2').placeholder = `Spieler ${players[1].slot + 1}`;
+    showName($('nameInput1'), 0);
+    showName($('nameInput2'), 1);
     // The address others need. "localhost" only works on the computer of the server itself.
     const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     setText($('address'), here ? address || location.origin : location.origin);
@@ -2014,6 +2097,7 @@
   refreshStats();
   sizeMaps();
   buildMapChoice();
+  buildLobby();
   buildTree();
   buildLayerLegend();
   buildIncomeTable();

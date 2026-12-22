@@ -48,6 +48,7 @@ const CONFIG = {
   // Chat
   chatLength: 200,        // characters per message
   chatKept: 30,           // messages somebody who joins still gets to see
+  voteSeconds: 5,         // from the last vote for a map to the new game
   chatSeconds: 12,        // how long a new message stays visible
 
   // Names and developer notes

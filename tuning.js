@@ -81,6 +81,7 @@ const TUNING = (() => {
     ['trailMax', 'Zeitraffer: Positionen', '', 10, 10000, 'Sind es mehr, fällt jede zweite weg.', true],
     ['chatLength', 'Chat: Länge einer Nachricht', 'Zeichen', 10, 1000, '', true],
     ['chatKept', 'Chat: Verlauf', 'Nachrichten', 0, 500, 'So viele sieht, wer neu dazukommt.', true],
+    ['voteSeconds', 'Neues Spiel: Countdown', 's', 1, 60, 'Wenn alle für eine Karte gestimmt haben, geht es nach dieser Zeit los.'],
     ['chatSeconds', 'Chat: sichtbar', 's', 1, 600, 'So lange bleibt eine neue Nachricht stehen.'],
     ['nameLength', 'Länge eines Namens', 'Zeichen', 1, 40, '', true],
     ['noteLength', 'Länge einer Notiz', 'Zeichen', 100, 10000, '', true],
