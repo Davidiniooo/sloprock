@@ -255,5 +255,5 @@ const TUNING = (() => {
     return { changes: next };
   }
 
-  return { fields, read, set, adopt, clean, check, range, merge, KIND_NAMES, get live() { return live; } };
+  return { fields, read, set, adopt, clean, check, range, merge, get live() { return live; } };
 })();

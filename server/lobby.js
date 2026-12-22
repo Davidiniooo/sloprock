@@ -34,7 +34,6 @@ const ROOT = path.join(__dirname, '..');
 const { LOBBY, DATA, BACKUPS, ADDRESS } = process.env, PUBLIC = process.env.PUBLIC === '1';
 const SAVE = path.join(DATA, 'save.json'), CARD = path.join(DATA, 'lobby.json');
 
-const SEND_EVERY = 1;              // ticks between two snapshots
 const STATE_EVERY = 12;            // ticks between two states (money, levels)
 const SAVE_MS = 10000;
 const PING_MS = 2000, PINGS_MISSED = 5;   // whoever misses that many in a row is gone
@@ -50,7 +49,7 @@ const createGame = require('./sim.js');
 const createMonitor = require('./monitor.js');
 const createLink = require('./link.js');
 const { writeConfig } = require('./config-file.js');
-const { PAGE_FILES } = require('./files.js');
+const { PAGE_FILES, writeSafely } = require('./files.js');
 
 /* ---------- Save ---------- */
 
@@ -105,14 +104,11 @@ const monitor = createMonitor(path.join(DATA, 'lag.log'), slot => `Spieler ${slo
 let unsaved = false;
 
 const card = () => JSON.stringify({ map: MOUNTAIN.id, share: game.mined / MOUNTAIN.total, playTime: game.state().playTime });
-// First next to it, then rename: a crash while writing never damages the save
 function saveNow() {   // at once, for the end and for a restart
   if (!unsaved || waiting) return;
   saves++;
   try {
-    const next = SAVE + '.tmp';
-    fs.writeFileSync(next, JSON.stringify(game.save()));
-    fs.renameSync(next, SAVE);
+    writeSafely(SAVE, JSON.stringify(game.save()));
     fs.writeFileSync(CARD, card());
     unsaved = false;
   } catch (error) {
@@ -156,13 +152,16 @@ const sockets = new WebSocketServer({ noServer: true, maxPayload: 65536, perMess
 const connections = new Set();   // everybody who has joined: { ws, id, slots }
 
 const send = (ws, message) => { if (ws.readyState === 1) ws.send(JSON.stringify(message)); };
+// To everybody: a binary message, or one as JSON
 function broadcast(data) {
   for (const { ws } of connections) {
     if (ws.bufferedAmount > MAX_BACKLOG) ws.terminate();   // the browser connects again and starts fresh
     else if (ws.readyState === 1) ws.send(data);
   }
 }
-const sendState = () => broadcast(JSON.stringify({ t: 'state', ...game.state() }));
+const tellAll = message => broadcast(JSON.stringify(message));
+const announce = text => tellAll({ t: 'chat', slot: null, text });   // the server itself, in the chat
+const sendState = () => tellAll({ t: 'state', ...game.state() });
 
 function join(ws, { id, two, names: wanted, colors: liked }) {
   if (typeof id !== 'string' || !id || id.length > 64) return null;
@@ -181,9 +180,8 @@ function join(ws, { id, two, names: wanted, colors: liked }) {
   send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: ADDRESS || null, public: PUBLIC, state: game.state(), chat, names, colors, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
-  sendNames();
   monitor.join(slot);
-  tellCrowd();
+  crowdChanged();
   return me;
 }
 function addSecond(me) {
@@ -203,7 +201,13 @@ function setColor(me, p, wanted) {
   if (Number.isInteger(wanted)) me.colors[p] = wanted;
   colors[slot] = [wanted, colors[slot], slot, ...COLORS.keys()].find(i => Number.isInteger(i) && free(i));
 }
-const sendNames = () => broadcast(JSON.stringify({ t: 'names', names, colors }));
+const sendNames = () => tellAll({ t: 'names', names, colors });
+// Somebody came or went
+function crowdChanged() {
+  sendNames();
+  tellCrowd();
+  runClock();
+}
 function leave(slot) {
   game.leave(slot);
   names[slot] = colors[slot] = null;
@@ -220,15 +224,19 @@ const newVote = first => ({ votes: PLAYERS.map(() => null), end: 0, first });
 let vote = waiting ? newVote(true) : null;
 let voteTimer = 0;
 const voteNow = () => vote && { votes: vote.votes, first: vote.first, left: vote.end ? Math.max(0, vote.end - performance.now()) : null };
-const sendVote = () => broadcast(JSON.stringify({ t: 'vote', vote: voteNow() }));
+const sendVote = () => tellAll({ t: 'vote', vote: voteNow() });
 
 function startCountdown() {
   if (!vote || vote.end || !vote.votes.some(Boolean)) return;
   vote.end = performance.now() + CONFIG.voteSeconds * 1000;
   voteTimer = setTimeout(finishVote, CONFIG.voteSeconds * 1000);
 }
-function closeVote() {
+function stopCountdown() {
   clearTimeout(voteTimer);
+  vote.end = 0;
+}
+function closeVote() {
+  stopCountdown();
   vote = null;
   sendVote();
 }
@@ -238,14 +246,12 @@ function checkVote() {
   const slots = [...connections].flatMap(c => c.slots);
   if (!slots.length) {
     if (!vote.first) { closeVote(); return; }
-    clearTimeout(voteTimer);   // a new lobby waits until somebody is there again
-    vote.end = 0;
+    stopCountdown();   // a new lobby waits until somebody is there again
     return;
   }
   if (slots.every(slot => vote.votes[slot])) startCountdown();
   else if (vote.end && !vote.votes.some(Boolean)) {   // whoever voted has left
-    clearTimeout(voteTimer);
-    vote.end = 0;
+    stopCountdown();
   }
   sendVote();
 }
@@ -253,11 +259,11 @@ function finishVote() {
   const counts = MAPS.map(m => vote.votes.filter(v => v === m.id).length), most = Math.max(...counts);
   const first = MAPS.filter((_, i) => counts[i] === most), map = first[crypto.randomInt(first.length)];
   closeVote();
-  if (first.length > 1) broadcast(JSON.stringify({ t: 'chat', slot: null, text: `Gleichstand, das Los entscheidet: ${map.name}` }));
+  if (first.length > 1) announce(`Gleichstand, das Los entscheidet: ${map.name}`);
   restart(map.id);
 }
 function restart(map) {
-  broadcast(JSON.stringify({ t: 'building' }));   // a large mountain takes a moment, here and in the browsers
+  tellAll({ t: 'building' });   // a large mountain takes a moment, here and in the browsers
   unsaved = true;
   saveNow();
   waiting = false;
@@ -266,7 +272,7 @@ function restart(map) {
   game.reset(map);
   unsaved = true;
   saveNow();
-  broadcast(JSON.stringify({ t: 'map', map: MOUNTAIN.id }));
+  tellAll({ t: 'map', map: MOUNTAIN.id });
   broadcast(game.world());
   sendState();
 }
@@ -279,7 +285,7 @@ const HIDDEN = '\\p{Cc}\\p{Zl}\\p{Zp}\\u202a-\\u202e\\u2066-\\u2069';
 const cut = (text, length) => [...text].slice(0, length).join('');
 const oneLine = (text, length) => cut(text.replace(new RegExp(`[${HIDDEN}\\s]+`, 'gu'), ' ').trim(), length);
 
-// Chat, notes and names, each on its own: a few at once are fine, floods are not
+// Chat, notes, names and other things that reach everybody or are a lot of work, each on its own: a few at once are fine, floods are not
 function mayWrite(me, kind) {
   const now = performance.now(), left = me.allowance[kind] || (me.allowance[kind] = { free: CHAT_BURST, at: now });
   left.free = Math.min(CHAT_BURST, left.free + (now - left.at) / CHAT_MS);
@@ -295,7 +301,7 @@ function say(me, text) {
   const message = { slot: me.slots[0], color: colors[me.slots[0]], name: nameOf(me.slots[0]), text: line };
   chat.push(message);
   if (chat.length > CONFIG.chatKept) chat.shift();
-  broadcast(JSON.stringify({ t: 'chat', ...message }));
+  tellAll({ t: 'chat', ...message });
 }
 
 /* ---------- Developer notes: written down while playtesting, with what was going on ----------
@@ -312,7 +318,7 @@ function noteJob(me, job) {
   if (!mayWrite(me, 'note')) { answer('Nicht so schnell, bitte gleich noch mal.'); return; }
   job().then(error => {
     answer(error);
-    broadcast(JSON.stringify({ t: 'notesChanged' }));
+    tellAll({ t: 'notesChanged' });
   }).catch(error => {
     console.error(`Notes: ${error.message}`);
     answer('Der Server konnte die Notizen nicht speichern.');
@@ -365,8 +371,7 @@ function tune(me, draft, toFile) {
   }
   try {
     const rest = Object.fromEntries(Object.entries(changes).filter(([name]) => !fixed.includes(name)));
-    fs.writeFileSync(TUNED + '.tmp', JSON.stringify(rest, null, 2));
-    fs.renameSync(TUNED + '.tmp', TUNED);
+    writeSafely(TUNED, JSON.stringify(rest, null, 2));
   } catch (e) {
     console.error(`Could not save the values: ${e.message}`);
     // With toFile it goes on: what is left over in there is the same as in config.js now
@@ -378,7 +383,7 @@ function tune(me, draft, toFile) {
   if (!game.retune(saved)) fs.writeFileSync(path.join(DATA, `save-old-mountain-${stamp()}.json`), JSON.stringify(saved));
   unsaved = true;
   build = buildNow();
-  broadcast(JSON.stringify({ t: 'tuned', build }));
+  tellAll({ t: 'tuned', build });
   if (toFile) hub.tell('configChanged');   // the other lobbies start again with it
 }
 
@@ -406,8 +411,7 @@ const HANDLERS = {
     if (on === true) addSecond(me);
     else if (me.slots.length > 1) leave(me.slots.pop());
     send(me.ws, { t: 'places', slots: me.slots });
-    sendNames();
-    tellCrowd();
+    crowdChanged();
     checkVote();   // one more or one less to wait for
   },
   buy(me, { p, id }) { if (slotOf(me, p) !== undefined && game.buy(me.slots[p], id)) sendState(); },
@@ -417,7 +421,7 @@ const HANDLERS = {
   orbital(me, { p, x, y, angle }) {
     const shot = slotOf(me, p) === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
     if (!shot) return;
-    broadcast(JSON.stringify({ t: 'orbital', ...shot }));
+    tellAll({ t: 'orbital', ...shot });
     sendState();
   },
   voteOpen(me) {
@@ -430,8 +434,7 @@ const HANDLERS = {
     if (!vote || slot === undefined || vote.votes[slot] === map || !MAPS.some(m => m.id === map)) return;
     vote.votes[slot] = map;
     if (vote.end) {   // everybody gets the full time again to react to it
-      clearTimeout(voteTimer);
-      vote.end = 0;
+      stopCountdown();
       startCountdown();
     }
     checkVote();
@@ -440,11 +443,16 @@ const HANDLERS = {
   voteCancel(me) {
     if (!vote || vote.first) return;
     closeVote();
-    broadcast(JSON.stringify({ t: 'chat', slot: null, text: `${nameOf(me.slots[0])} hat das neue Spiel abgebrochen.` }));
+    announce(`${nameOf(me.slots[0])} hat das neue Spiel abgebrochen.`);
   },
   income(me) { send(me.ws, { t: 'income', ...game.income() }); },
-  replay(me) { send(me.ws, { t: 'replay', ...game.replay() }); },
+  replay(me) { if (mayWrite(me, 'replay')) send(me.ws, { t: 'replay', ...game.replay() }); },
 };
+
+// A mistake in one of them must not end the game for everybody
+function answer(me, m) {
+  try { monitor.timed('answering players', () => HANDLERS[m.t](me, m)); } catch (error) { console.error(`Message "${m.t}":`, error); }
+}
 
 sockets.on('connection', ws => {
   if (sockets.clients.size > MAX_CONNECTIONS) { ws.close(); return; }
@@ -458,17 +466,15 @@ sockets.on('connection', ws => {
     try { m = JSON.parse(isBinary ? '' : data); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (!me) { if (m.t === 'join') me = join(ws, m); return; }
-    if (typeof m.t === 'string' && Object.hasOwn(HANDLERS, m.t)) monitor.timed('answering players', () => HANDLERS[m.t](me, m));
+    if (typeof m.t === 'string' && Object.hasOwn(HANDLERS, m.t)) answer(me, m);
   });
   tellCrowd();
   ws.on('close', () => {
-    tellCrowd();
-    if (!me) return;
+    if (!me) { tellCrowd(); return; }
     connections.delete(me);
     monitor.leave(me.slots[0]);
     me.slots.forEach(leave);
-    sendNames();
-    tellCrowd();
+    crowdChanged();
   });
 });
 setInterval(() => {
@@ -481,26 +487,33 @@ setInterval(() => {
 /* ---------- Clock: the game stands still while nobody is connected ---------- */
 
 const STEP_MS = 1000 / PROTOCOL.TICKS;
-let last = performance.now(), behind = 0, ticks = 0, steps = 0;
+let clockTimer = 0, last = 0, behind = 0, ticks = 0, steps = 0;
 
-setInterval(() => {
+function runClock() {
+  const needed = game.count() > 0;
+  if (needed === !!clockTimer) return;
+  clearInterval(clockTimer);
+  last = performance.now();
+  behind = steps = 0;
+  clockTimer = needed ? setInterval(advance, 4) : 0;
+}
+function advance() {
   const now = performance.now(), gap = now - last;
   behind = Math.min(behind + gap, 250);   // after a hiccup the game rather loses time than rushes
   last = now;
   monitor.loop(gap, steps);   // what was measured since the last run is what filled this gap
   steps = 0;
-  if (!game.count()) behind = 0;
   while (behind >= STEP_MS) {
     behind -= STEP_MS;
     steps++;
     monitor.timed('calculating the game', game.step);
     unsaved = true;
     monitor.timed('sending', () => {
-      if (++ticks % SEND_EVERY === 0) broadcast(game.snapshot());
-      if (ticks % STATE_EVERY === 0) sendState();
+      broadcast(game.snapshot());
+      if (++ticks % STATE_EVERY === 0) sendState();
     });
   }
-}, 4);
+}
 
 /* ---------- What server.js wants to know, and the players it sends ---------- */
 

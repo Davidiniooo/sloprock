@@ -10,24 +10,17 @@ const MODEL = createModel();
    ------------------------------------------------------------------ */
 
 (() => {
-  const $ = id => document.getElementById(id);
   const M = MODEL, total = MOUNTAIN.total;
   const fresh = () => ({ level: M.noLevels(), left: M.layers.map(l => l.count), money: 0 });
   let state = fresh(), run = null;
   const options = { players: 2, pace: 1 };
 
-  const whole = n => Math.round(n).toLocaleString('de-DE');
   const span = t => t < 60 ? num(t, t < 10 ? 1 : 0) + ' s' : clock(t) + ' min';
-  const name = id => UPGRADES.find(u => u.id === id).name;
+  const name = id => upgradeOf(id).name;
   const sumOf = u => Array.from({ length: u.max }, (_, l) => costAt(u, l)).reduce((a, b) => a + b, 0);
 
   function row(parent, cells, first = 'td') {
-    const tr = document.createElement('tr');
-    cells.forEach((c, i) => {
-      const td = document.createElement(i ? 'td' : first);
-      td.append(c);
-      tr.append(td);
-    });
+    const tr = el('tr', {}, ...cells.map((c, i) => el(i ? 'td' : first, {}, c)));
     parent.append(tr);
     return tr;
   }
@@ -39,7 +32,7 @@ const MODEL = createModel();
       const d = await (await fetch('save.json')).json();
       if (mapOf(d.map).id !== MOUNTAIN.id) { location.search = `?map=${mapOf(d.map).id}&save`; return null; }   // comes back here
       const s = fresh();
-      for (const u of UPGRADES) s.level[u.id] = Math.max(0, Math.min(u.max, d.level[u.id] | 0));
+      for (const u of UPGRADES) s.level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
       s.money = +d.money || 0;
       if (d.seed === CONFIG.seed && d.size === total) {
         const gone = atob(d.gone);
@@ -67,7 +60,7 @@ const MODEL = createModel();
       Object.assign(input, { type: 'number', min: 0, max: u.max, title: `0 bis ${u.max}` });
       input.setAttribute('aria-label', `Stufe ${u.name}`);
       input.addEventListener('change', () => {
-        state.level[u.id] = Math.max(0, Math.min(u.max, Math.round(+input.value) || 0));
+        state.level[u.id] = clamp(Math.round(+input.value) || 0, 0, u.max);
         update();
       });
       const tr = row($('upgradeRows'), [u.name, input, '', formula(u), u.show(u.value(u.max), u.max), '', '', '',
@@ -125,19 +118,17 @@ const MODEL = createModel();
 
   /* ---------- Curves ---------- */
 
-  const SVG = 'http://www.w3.org/2000/svg', PAD = { left: 54, right: 10, top: 10, bottom: 24 };
+  const PAD = { left: 54, right: 10, top: 10, bottom: 24 };
   const plots = [];
 
-  function draw(svg, points, ticks, scale) {
-    const w = svg.clientWidth, h = svg.clientHeight, pw = w - PAD.left - PAD.right, ph = h - PAD.top - PAD.bottom;
+  function draw(plot, points, ticks, scale) {
+    const w = plot.clientWidth, h = plot.clientHeight, pw = w - PAD.left - PAD.right, ph = h - PAD.top - PAD.bottom;
     const end = run.time || 1, X = t => PAD.left + t / end * pw, Y = v => PAD.top + (1 - scale(v)) * ph;
-    svg.textContent = '';
+    plot.textContent = '';
     const add = (tag, attributes, text) => {
-      const el = document.createElementNS(SVG, tag);
-      for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
-      if (text !== undefined) el.textContent = text;
-      svg.append(el);
-      return el;
+      const part = svg(tag, attributes, ...(text === undefined ? [] : [text]));
+      plot.append(part);
+      return part;
     };
     for (const [v, label] of ticks) {
       add('line', { class: 'grid', x1: PAD.left, x2: w - PAD.right, y1: Y(v), y2: Y(v) });
@@ -167,7 +158,7 @@ const MODEL = createModel();
     const t = (e.clientX - box.left - PAD.left) / a.pw * a.end;
     const s = t < 0 || t > a.end ? null : run.samples.filter(s => s.t <= t && s.income > 0).pop();
     tip.hidden = !s;
-    for (const p of plots) for (const el of [p.cross, p.dot]) el.setAttribute('visibility', s ? 'visible' : 'hidden');
+    for (const p of plots) for (const part of [p.cross, p.dot]) part.setAttribute('visibility', s ? 'visible' : 'hidden');
     if (!s) return;
     [[a, s.income], [b, mined(s)]].forEach(([p, v]) => {
       p.cross.setAttribute('x1', p.X(s.t));
@@ -177,10 +168,8 @@ const MODEL = createModel();
     });
     const bought = run.buys.filter(b => b.t <= s.t).pop();
     tip.textContent = '';
-    const value = document.createElement('b');
-    value.textContent = short(s.income) + ' pro Sekunde';
-    tip.append(value, document.createElement('br'), `${clock(s.t)}, ${num(mined(s) * 100)} % abgetragen`);
-    if (bought) tip.append(document.createElement('br'), `zuletzt gekauft: ${name(bought.id)} ${bought.level}`);
+    tip.append(el('b', {}, short(s.income) + ' pro Sekunde'), el('br'), `${clock(s.t)}, ${num(mined(s) * 100)} % abgetragen`);
+    if (bought) tip.append(el('br'), `zuletzt gekauft: ${name(bought.id)} ${bought.level}`);
     const x = a.X(s.t);
     tip.style.left = (x + tip.offsetWidth + 20 > box.width ? x - tip.offsetWidth - 14 : x + 14) + 'px';
   }
@@ -190,12 +179,7 @@ const MODEL = createModel();
   /* ---------- Formulas ---------- */
 
   function buildFormulas() {
-    for (const [term, text] of modelFormulas()) {
-      const dt = document.createElement('dt'), dd = document.createElement('dd');
-      dt.textContent = term;
-      dd.textContent = text;
-      $('formulas').append(dt, dd);
-    }
+    for (const [term, text] of modelFormulas()) $('formulas').append(el('dt', {}, term), el('dd', {}, text));
   }
 
   /* ---------- Controls ---------- */
@@ -230,9 +214,7 @@ const MODEL = createModel();
   addEventListener('resize', () => showCurves());
 
   for (const m of MAPS) {
-    const a = document.createElement('a');
-    a.href = `?map=${m.id}`;
-    a.textContent = m.name;
+    const a = el('a', { href: `?map=${m.id}` }, m.name);
     if (m.id === MOUNTAIN.id) a.setAttribute('aria-current', 'true');
     $('maps').append(a);
   }

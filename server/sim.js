@@ -1,7 +1,7 @@
 'use strict';
 
 /* The rules of the game: mountain, money, upgrades, players and drones. Knows nothing about
-   the network. config.js, mountain.js and protocol.js are globals, server.js loads them.
+   the network. config.js, mountain.js and protocol.js are globals, lobby.js loads them.
    MOUNTAIN is the mountain being played, reset(map) and load change it.
    createGame(saved) starts from a save (see save below) or, without one, from scratch. */
 
@@ -11,15 +11,16 @@ const STEP = 1 / PROTOCOL.TICKS;
 const SHOP_SLACK = 0.5;     // blocks: browsers see positions slightly late, do not refuse at the edge
 const REMEMBER = 200;       // positions of this many people who left are kept
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-
 module.exports = function createGame(saved) {
   /* ---------- Mountain ---------- */
 
   let W, H, origin, ore, totalBlocks;     // of the mountain being played, see mountain.js
   let block;      // 0 = empty, otherwise layer index + 1
   let hp;
-  let colTop;     // topmost block of each column
+  let hurt;       // damage as the browsers get it: 0 = untouched, PROTOCOL.GONE = broken
+  let gone;       // the broken blocks as a save holds them, one bit per cell
+  let colTop;     // topmost block of each column, H = nothing left
+  let open;       // columns with anything left, in order
   let place;      // blocks of the original mountain, counted in reading order: the number of each cell
   let times;      // play time in seconds when a block broke, by that number. 0 = not yet or unknown
   let minedBlocks = 0;
@@ -32,12 +33,18 @@ module.exports = function createGame(saved) {
     ({ W, H, origin, ore, total: totalBlocks } = useMountain(map));
     block = Uint8Array.from(origin);
     hp = new Float64Array(W * H);
+    hurt = new Uint8Array(W * H);
+    gone = Buffer.alloc(Math.ceil(W * H / 8));
     colTop = new Int16Array(W);
     place = new Uint32Array(W * H);
     times = new Uint16Array(totalBlocks);
     minedBlocks = 0;
     for (let i = 0, k = 0; i < W * H; i++) if (block[i]) { hp[i] = maxHp(i); place[i] = k++; }
+    settleAll();
+  }
+  function settleAll() {
     for (let x = 0; x < W; x++) settleTop(x);
+    open = [...colTop.keys()].filter(x => colTop[x] < H);
   }
   function settleTop(x) {
     while (colTop[x] < H && !block[colTop[x] * W + x]) colTop[x]++;
@@ -48,12 +55,11 @@ module.exports = function createGame(saved) {
   }
   const minable = (x, y) => x >= 0 && x < W && y >= 0 && y < H && block[y * W + x] > 0;
 
-  // Damage as the browsers get it: 0 = untouched, PROTOCOL.GONE = broken
-  function hurtOf(i) {
-    if (!origin[i]) return 0;
-    if (!block[i]) return PROTOCOL.GONE;
-    const share = 1 - hp[i] / maxHp(i);
-    return share > 0 ? clamp(Math.round(share * 255), 1, PROTOCOL.GONE - 1) : 0;
+  function removeBlock(i) {
+    block[i] = 0;
+    hurt[i] = PROTOCOL.GONE;
+    gone[i >> 3] |= 1 << (i & 7);
+    minedBlocks++;
   }
 
   /* ---------- Progress, money, upgrades ---------- */
@@ -73,7 +79,7 @@ module.exports = function createGame(saved) {
   const canShop = p => p.active && (S.shopAnywhere > 0 || Math.hypot(p.x - C.shopX, p.y - H) <= C.shopRadius + SHOP_SLACK);
 
   function buy(slot, id) {
-    const u = UPGRADES.find(o => o.id === id);
+    const u = upgradeOf(id);
     if (!u || !canShop(players[slot])) return false;
     const cost = costAt(u, level[u.id]);
     if (level[u.id] >= u.max || !isUnlocked(u, level) || !(cheat || money >= cost)) return false;
@@ -96,7 +102,8 @@ module.exports = function createGame(saved) {
   const SLICES = 5;
   const zeros = () => SOURCES.map(() => 0);
   const makeSeries = merge => ({ merge, step: C.historyStep / (merge ? 1 : SLICES), time: 0, cur: zeros(), rows: [] });
-  const income = { recent: makeSeries(false), all: makeSeries(true) };
+  const income = {};
+  const resetIncome = () => Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
 
   function book(source, amount) {
     income.recent.cur[source] += amount;
@@ -134,13 +141,19 @@ module.exports = function createGame(saved) {
     if (!minable(x, y)) return;
     const i = y * W + x;
     hp[i] -= amount;
-    if (hp[i] > 0) { changes.set(i, hurtOf(i)); return; }
+    if (hp[i] > 0) {
+      hurt[i] = clamp(Math.round((1 - hp[i] / maxHp(i)) * 255), 1, PROTOCOL.GONE - 1);
+      changes.set(i, hurt[i]);
+      return;
+    }
 
-    block[i] = 0;
-    changes.set(i, PROTOCOL.GONE);
+    removeBlock(i);
+    changes.set(i, hurt[i]);
     times[place[i]] = clamp(Math.ceil(playTime), 1, 65535);
-    minedBlocks++;
-    if (colTop[x] === y) settleTop(x);
+    if (colTop[x] === y) {
+      settleTop(x);
+      if (colTop[x] >= H) open.splice(openFrom(x), 1);
+    }
 
     const gain = baseValue(i) * S.valueMult;
     const luck = Math.random() < S.luck ? gain * (C.luckMultiplier - 1) : 0;
@@ -164,6 +177,7 @@ module.exports = function createGame(saved) {
     active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
   });
   const players = PLAYERS.map((_, slot) => makePlayer(slot));
+  const backToStart = () => { for (const p of players) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active }); };
   const present = () => players.filter(p => p.active);
   const known = new Map();   // id of a browser -> where it left, so a lost connection costs nothing
   const teamSpeed = near => near ? 1 + S.teamBonus : 1;   // how much faster one mines
@@ -340,7 +354,7 @@ module.exports = function createGame(saved) {
     y = clamp(y, 0, H);
     angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
     const width = orbitalWidthOf(level.orbital), { from, to } = orbitalPath(H, y, angle, width);
-    orbital = { shot: { slot, x, y, angle, width, tick }, cells: orbitalCells({ W, H }, x, y, angle, width), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
+    orbital = { shot: { slot, x, y, angle, width, tick }, cells: orbitalCells({ W, H }, x, y, angle, width).sort((a, b) => a.along - b.along), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
     orbitalWait = S.orbital;
     return orbital.shot;
   }
@@ -402,6 +416,7 @@ module.exports = function createGame(saved) {
 
   const drones = [];
   let kept = new Set();   // columns drones leave alone, because somebody is above their topmost block
+  let aims = new Uint16Array(0);   // how many drones are working on each column
 
   function keepFooting() {
     kept = new Set();
@@ -416,20 +431,32 @@ module.exports = function createGame(saved) {
       drones.push({ x: home.x, y: home.y - 2, tx: -1, ty: -1, cool: 0, rest: 0, phase: Math.random() * 6, shot: false, shotX: -1, shotY: -1 });
     }
     drones.length = S.droneCount;
+    aims = new Uint16Array(W);
+    for (const { tx } of drones) if (tx >= 0) aims[tx]++;
   }
-
-  // droneSense = share of the drones that look for the best block. game.js marks the same ones.
-  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
+  // The column a drone works on, -1 = none
+  function aimAt(d, x) {
+    if (d.tx >= 0) aims[d.tx]--;
+    if (x >= 0) aims[x]++;
+    d.tx = x;
+    d.ty = x < 0 ? -1 : colTop[x];
+  }
+  // Index in open of the first column that is not left of x
+  function openFrom(x) {
+    let a = 0, b = open.length;
+    while (a < b) { const m = (a + b) >> 1; if (open[m] < x) a = m + 1; else b = m; }
+    return a;
+  }
 
   /* The topmost block within r that pays most per shot, flight does not count. Equal pay:
      the highest block goes first. Deeper rock pays more, so without the droneStep limit
      every seeker would dig a narrow shaft straight down. */
-  function bestDroneTarget(d, taken, r) {
+  function bestDroneTarget(d, r) {
     const power = hitPower() * S.dronePower;
     let best = 0, tx = -1, top = H;
-    for (let x = Math.max(0, Math.ceil(d.x - r)); x < W && x <= d.x + r; x++) {
-      const y = colTop[x], dist = Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y);
-      if (y >= H || dist > r || taken.has(x) || kept.has(x)) continue;
+    for (let n = openFrom(d.x - r); n < open.length && open[n] <= d.x + r; n++) {
+      const x = open[n], y = colTop[x];
+      if (aims[x] || kept.has(x) || Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y) > r) continue;
       if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
       const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
       if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
@@ -438,36 +465,34 @@ module.exports = function createGame(saved) {
   }
 
   // Drones that are no seekers take the topmost block of a random nearby column, soft ones first.
-  function pickDroneTarget(d) {
-    const taken = new Set();   // columns other drones are working on
-    for (const o of drones) if (o !== d) taken.add(o.tx);
-    let best = Infinity;
-    d.tx = -1;
+  function pickDroneTarget(d, seeker) {
+    aimAt(d, -1);
+    let best = Infinity, tx = -1;
     // With many drones everything in sight may be taken: then seekers look further away
-    if (isSeeker(d)) for (let r = C.droneSight; d.tx < 0 && r < 2 * W; r *= 2) d.tx = bestDroneTarget(d, taken, r);
-    if (d.tx >= 0) { d.ty = colTop[d.tx]; return; }
+    if (seeker) for (let r = C.droneSight; tx < 0 && r < 2 * W; r *= 2) tx = bestDroneTarget(d, r);
+    if (tx >= 0) { aimAt(d, tx); return; }
     for (let n = 0; n < 14; n++) {
       const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
-      if (colTop[x] >= H || taken.has(x) || kept.has(x)) continue;
+      if (colTop[x] >= H || aims[x] || kept.has(x)) continue;
       const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
-      if (score < best) { best = score; d.tx = x; }
+      if (score < best) { best = score; tx = x; }
     }
-    if (d.tx < 0) {   // the nearest column, if possible one that is free
-      for (let x = 0; x < W; x++) {
-        const way = Math.abs(x - d.x) + (taken.has(x) ? W : 0);
-        if (colTop[x] < H && !kept.has(x) && way < best) { best = way; d.tx = x; }
+    if (tx < 0) {   // the nearest column, if possible one that is free
+      for (const x of open) {
+        const way = Math.abs(x - d.x) + (aims[x] ? W : 0);
+        if (way < best && !kept.has(x)) { best = way; tx = x; }
       }
     }
-    d.ty = d.tx < 0 ? -1 : colTop[d.tx];
+    aimAt(d, tx);
   }
 
-  function updateDrone(d, dt) {
+  function updateDrone(d, seeker, dt) {
     d.phase += dt * 3;
     d.cool = Math.max(-dt, d.cool - dt);
     if (won) return;
     if (d.tx < 0 || !minable(d.tx, d.ty) || kept.has(d.tx)) {
       if (tick < d.rest) return;
-      pickDroneTarget(d);
+      pickDroneTarget(d, seeker);
       if (d.tx < 0) d.rest = tick + 15;   // nothing to do right now: looking everywhere takes time, so not in every step
     }
     if (d.tx < 0) return;
@@ -503,8 +528,6 @@ module.exports = function createGame(saved) {
   /* ---------- Saving ---------- */
 
   function save() {
-    const gone = Buffer.alloc(Math.ceil(W * H / 8));
-    for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
     return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 2, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
   }
 
@@ -525,9 +548,9 @@ module.exports = function createGame(saved) {
     // If the saved mountain does not fit any more, only money and upgrades survive.
     const fitsMountain = d.seed === C.seed && d.size === totalBlocks && (d.shape === undefined || d.shape === MOUNTAIN.shape);
     if (fitsMountain) {
-      const gone = Buffer.from(d.gone, 'base64');
-      for (let i = 0; i < W * H; i++) if (origin[i] && gone[i >> 3] & (1 << (i & 7))) { block[i] = 0; minedBlocks++; }
-      for (let x = 0; x < W; x++) settleTop(x);
+      const broken = Buffer.from(d.gone, 'base64');
+      for (let i = 0; i < W * H; i++) if (origin[i] && broken[i >> 3] & (1 << (i & 7))) removeBlock(i);
+      settleAll();
       const saved = Buffer.from(d.times || '', 'base64');
       for (let i = 0; saved.length === times.byteLength && i < W * H; i++) {
         if (origin[i] && !block[i]) times[place[i]] = saved.readUInt16LE(place[i] * 2);
@@ -554,7 +577,7 @@ module.exports = function createGame(saved) {
      Returns whether the mountain is still the same one. */
   function retune(saved) {
     const cheating = cheat;
-    Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
+    resetIncome();
     const fits = load(JSON.parse(JSON.stringify(saved)));
     cheat = cheating;
     refreshStats();
@@ -564,8 +587,10 @@ module.exports = function createGame(saved) {
     orbitalWait = clamp(orbitalWait, 0, S.orbital);
     strikes = [];
     changes = new Map();
-    for (const old of known.values()) if (!fits) { old.x = C.spawnX + 2; old.y = H - HH - EPS; }
-    for (const p of players) if (!fits) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active });
+    if (!fits) {
+      known.clear();
+      backToStart();
+    }
     return fits;
   }
 
@@ -575,7 +600,7 @@ module.exports = function createGame(saved) {
     money = earned = playTime = rate = 0;
     earnedMarks = [0];
     won = cheat = false;
-    Object.assign(income, { recent: makeSeries(false), all: makeSeries(true) });
+    resetIncome();
     Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
     orbital = null;
     orbitalWait = 0;
@@ -583,7 +608,7 @@ module.exports = function createGame(saved) {
     refreshStats();
     syncDrones();
     known.clear();
-    for (const p of players) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active });
+    backToStart();
     strikes = [];
     changes = new Map();
   }
@@ -597,7 +622,8 @@ module.exports = function createGame(saved) {
     for (const p of players) if (p.active) updatePlayer(p, STEP);
     keepVisible();
     keepFooting();
-    for (const d of drones) updateDrone(d, STEP);
+    const seekers = seekersOf(S.droneSense, drones.length);   // game.js marks the same ones
+    drones.forEach((d, i) => updateDrone(d, i < seekers, STEP));
     updateOrbital(STEP);
     if (tick % PROTOCOL.TICKS) return;
     earnedMarks.push(earned);
@@ -605,12 +631,8 @@ module.exports = function createGame(saved) {
     rate = (earned - earnedMarks[0]) / (earnedMarks.length - 1);
   }
 
-  // Damage of the whole mountain. A plain loop: everybody waits while this runs.
-  function world() {
-    const hurt = new Uint8Array(W * H);
-    for (let i = 0; i < hurt.length; i++) hurt[i] = hurtOf(i);
-    return PROTOCOL.encodeWorld(hurt);
-  }
+  // Damage of the whole mountain
+  const world = () => PROTOCOL.encodeWorld(hurt);
 
   // Everybody's position plus everything that happened since the last call
   function snapshot() {
@@ -621,7 +643,7 @@ module.exports = function createGame(saved) {
     return buffer;
   }
 
-  reset();
+  reset(saved?.map);
   if (saved) {
     load(saved);
     refreshStats();
@@ -639,7 +661,6 @@ module.exports = function createGame(saved) {
     income: () => ({ playTime, series: { recent: barsOf(income.recent), all: income.all } }),
     replay: () => ({ times: packTimes(), trail }),
     get mined() { return minedBlocks; },
-    get drones() { return drones; },
     get players() { return players; },
   };
 };

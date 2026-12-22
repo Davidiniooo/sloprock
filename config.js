@@ -5,7 +5,8 @@
    server/sim.js holds the rules, game.js the display.
    Texts shown to the players are German, everything else is English.
    Open balance.html to see how a change here affects a whole run. In the game, key B changes
-   nearly all of them (tuning.js lists which); those changes are kept in data/tuning.json.
+   nearly all of them (tuning.js lists which); those changes are kept in the
+   tuning.json of the lobby.
    ------------------------------------------------------------------ */
 
 const CONFIG = {
@@ -159,10 +160,18 @@ const SOURCES = [
 ];
 const FROM_DRONES = PLAYERS.length, FROM_LUCK = FROM_DRONES + 1;
 
+/* ---------- Small helpers, shared by everything ---------- */
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
 /* ---------- Number formats ---------- */
 
-const num = (v, d = 1) => v.toLocaleString('de-DE', { maximumFractionDigits: d });
+// Making a format takes long, using one does not
+const FORMATS = [];
+const num = (v, d = 1) => (FORMATS[d] ??= new Intl.NumberFormat('de-DE', { maximumFractionDigits: d })).format(v);
 const pct = v => num(v * 100, 0) + ' %';
+const whole = v => num(v, 0);
 
 function short(n) {
   if (n < 1000) return num(n, n < 10 ? 1 : 0);
@@ -187,7 +196,7 @@ function laserPower(t) {
 
 /* The orbital strike goes through the point x, y. angle = degrees from vertical, positive = it comes
    from the left. "along" is the way on the beam, 0 at that point and growing downwards. */
-const orbitalWidthOf = level => level >= UPGRADES.find(u => u.id === 'orbital').max ? CONFIG.orbitalWidthMax : CONFIG.orbitalWidth;
+const orbitalWidthOf = level => level >= upgradeOf('orbital').max ? CONFIG.orbitalWidthMax : CONFIG.orbitalWidth;
 function orbitalPath(H, y, angle, width) {
   const a = angle * Math.PI / 180, cos = Math.cos(a);
   return {
@@ -196,7 +205,7 @@ function orbitalPath(H, y, angle, width) {
     to: (H - y) / cos + width / 2 * Math.abs(Math.tan(a)),
   };
 }
-// All cells it burns, in the order in which it reaches them: [{ i, along }]
+// All cells it burns, row by row: [{ i, along }]
 function orbitalCells({ W, H }, x, y, angle, width) {
   const { dx, dy } = orbitalPath(H, y, angle, width), half = width / 2, cells = [];
   for (let row = 0; row < H; row++) {
@@ -206,7 +215,7 @@ function orbitalCells({ W, H }, x, y, angle, width) {
       if (side >= -half && side < half) cells.push({ i: row * W + col, along: u * dx + v * dy });
     }
   }
-  return cells.sort((a, b) => a.along - b.along);
+  return cells;
 }
 
 /* ---------- Upgrades ----------
@@ -304,8 +313,9 @@ const KINDS = {
 const upgradeValue = (u, l) => Math.min(u.limit ?? Infinity, KINDS[u.kind](u, l));
 for (const u of UPGRADES) u.value = l => upgradeValue(u, l);
 
-// The upgrade that u needs, null = none
-const neededBy = u => UPGRADES.find(o => o.id === u.needs[0]) || null;
+const upgradeOf = id => UPGRADES.find(u => u.id === id);
+// The upgrade that u needs, undefined = none
+const neededBy = u => upgradeOf(u.needs[0]);
 // Lines in the skill tree are curves with this middle point, in cells. They are straight, unless
 // another upgrade is in the way: then it would look as if the line came from that one.
 function bendOf([x0, y0], [x1, y1], others) {
@@ -321,6 +331,9 @@ const isUnlocked = (u, level) => level[u.id] > 0 || !u.needs[0] || level[u.needs
 
 // Current value of upgrade u at level l on the map being played (mountain.js)
 const valueOf = (u, l) => u.value(l) * (u.perMap ? Math.max(1, MOUNTAIN.scale) : 1);
+
+// droneSense = share of the drones that look for the best block: the first ones, this many
+const seekersOf = (share, drones) => Math.ceil(share * drones - 1e-9);
 
 // Price of the level after level l
 function costAt(u, l) {

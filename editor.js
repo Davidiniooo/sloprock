@@ -7,13 +7,12 @@
    values that apply now, once for the draft.
    createEditor({ send, copy, players }) is called by game.js. */
 function createEditor({ send, copy, players }) {
-  const $ = id => document.getElementById(id);
   const KEY = 'sloprock-editor';
   const TABS = [['tree', 'Skilltree'], ['upgrades', 'Upgrades'], ['rock', 'Gestein und Erz'], ['world', 'Berg'], ['weapons', 'Laser und Orbital'], ['play', 'Spieler und Drohnen'], ['display', 'Anzeige'], ['help', 'Formeln']];
 
   // Survives the reload after a change, also after one by somebody else
   const kept = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } })();
-  const state = { draft: {}, tab: 'tree', upgrade: 'hitDamage', players: Math.min(8, Math.max(1, players())), pace: 80, map: null, open: false, sent: false, ...kept };
+  const state = { draft: {}, tab: 'tree', upgrade: 'hitDamage', players: clamp(players(), 1, PLAYERS.length), pace: 80, map: null, open: false, sent: false, ...kept };
   const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* works without */ } };
 
   const live = f => TUNING.read(f);               // the page runs with the values that apply now
@@ -23,17 +22,7 @@ function createEditor({ send, copy, players }) {
 
   /* ---------- Small helpers ---------- */
 
-  function el(tag, props = {}, ...children) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(props)) {
-      if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
-    }
-    e.append(...children.filter(c => c !== null && c !== undefined));
-    return e;
-  }
   const button = (text, onclick, props = {}) => el('button', { type: 'button', onclick, ...props }, text);
-  const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-  const whole = n => Math.round(n).toLocaleString('de-DE');
   const plain = v => typeof v === 'number' ? String(+v.toPrecision(12)).replace('.', ',') : v;
   // Accepts 0,5 and 0.5, 1.000.000 and 1M
   function parse(text) {
@@ -87,7 +76,7 @@ function createEditor({ send, copy, players }) {
         if (f.type !== 'number' || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
         e.preventDefault();
         const v = get(path), unit = f.int ? 1 : 10 ** (Math.floor(Math.log10(Math.abs(v) || 1)) - 1);
-        const next = Math.min(f.max, Math.max(f.min, +(v + (e.key === 'ArrowUp' ? unit : -unit)).toPrecision(12)));
+        const next = clamp(+(v + (e.key === 'ArrowUp' ? unit : -unit)).toPrecision(12), f.min, f.max);
         set(path, next);
         input.value = plain(next);
       });
@@ -115,7 +104,7 @@ function createEditor({ send, copy, players }) {
     const box = $('tuneRange'), f = input && current, mine = ++asked;
     box.hidden = !f || !['number', 'text'].includes(f.type);
     if (box.hidden) return;
-    const unit = f.unit ? ` ${f.unit}` : '', whole = f.int ? ', ohne Komma' : '';
+    const unit = f.unit ? ` ${f.unit}` : '', noComma = f.int ? ', ohne Komma' : '';
     const place = text => {
       setText(box, text);
       const at = input.getBoundingClientRect(), wide = box.offsetWidth, below = at.bottom + 4 + box.offsetHeight < innerHeight - 60;
@@ -129,7 +118,7 @@ function createEditor({ send, copy, players }) {
     ask(changes || {}, ({ range }) => {
       if (mine !== asked) return;
       const less = range && (range[0] !== f.min || range[1] !== f.max);
-      place(`Erlaubt: ${between(range || limits(f))}${unit}${whole}${less ? ', passend zu den anderen Werten' : ''}`);
+      place(`Erlaubt: ${between(range || limits(f))}${unit}${noComma}${less ? ', passend zu den anderen Werten' : ''}`);
     }, { range: f.path, starts: [get(f.path), live(f)] });
   }
   // Line at the bottom: what the selected value means
@@ -206,7 +195,8 @@ function createEditor({ send, copy, players }) {
   const cell = (...children) => el('td', {}, ...children);
   // When level l of an upgrade can be bought at the earliest
   const soonest = (r, id, l) => { const t = r.earliest[id]?.[l - 1]; return t === undefined ? '' : t === null ? 'nie' : clock(t); };
-  const upgradeOf = id => ({ ...UPGRADES.find(u => u.id === id), ...Object.fromEntries(['kind', 'from', 'step', 'max', 'cost', 'growth', 'limit'].filter(k => TUNING.fields.has(`UPGRADES.${id}.${k}`)).map(k => [k, get(`UPGRADES.${id}.${k}`)])) });
+  // With the values of the draft
+  const drafted = id => ({ ...upgradeOf(id), ...Object.fromEntries(['kind', 'from', 'step', 'max', 'cost', 'growth', 'limit'].filter(k => TUNING.fields.has(`UPGRADES.${id}.${k}`)).map(k => [k, get(`UPGRADES.${id}.${k}`)])) });
   const valueText = (u, l) => { const v = upgradeValue(u, l); try { return u.show(v, l); } catch { return num(v); } };
   const sumTo = (u, n) => { let sum = 0; for (let l = 0; l < n; l++) sum += costAt(u, l); return sum; };
   // Results that follow from the draft alone, without the run
@@ -243,13 +233,6 @@ function createEditor({ send, copy, players }) {
     setAll(values);
   }
 
-  const SVG = 'http://www.w3.org/2000/svg';
-  function svg(tag, attributes, ...children) {
-    const e = document.createElementNS(SVG, tag);
-    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
-    e.append(...children);
-    return e;
-  }
   const TILE_Y = 24;   // middle of the symbol in its cell, as in style.css
 
   function buildTree(page) {
@@ -265,7 +248,7 @@ function createEditor({ send, copy, players }) {
     let rows = 1, drag = null, moved = false;   // moved: the click after a drag selects nothing
 
     for (const { id, icon } of UPGRADES) {
-      const name = own(() => treeValue(id, 'name'), 'b'), when = out(r => soonest(r, id, 1), 'span'), price = own(() => short(costAt(upgradeOf(id), 0)), 'span');
+      const name = own(() => treeValue(id, 'name'), 'b'), when = out(r => soonest(r, id, 1), 'span'), price = own(() => short(costAt(drafted(id), 0)), 'span');
       const need = own(() => parentOf(id) ? `ab ${treeValue(id, 'needs.1')}` : '', 'small');
       const dot = el('i', { className: 'dot', title: 'Auf ein anderes Upgrade ziehen: Das wird dann hiervon freigeschaltet' });
       const node = button(svg('svg', { viewBox: '0 0 24 24' }, svg('path', { d: icon })), null, { className: 'step' });
@@ -367,7 +350,7 @@ function createEditor({ send, copy, players }) {
           f('Erster Preis', 'cost'), f('Faktor', 'growth'), f('Stufen', 'max')), el('div', { className: 'scroll' }, bar.list));
       }
       bar.level.hidden = !parentOf(shown);
-      const u = upgradeOf(shown), levels = Array.from({ length: u.max }, (_, l) => l + 1);
+      const u = drafted(shown), levels = Array.from({ length: u.max }, (_, l) => l + 1);
       const row = (name, show) => el('tr', {}, el('th', { scope: 'row' }, name), ...levels.map(l => el('td', {}, show(l))));
       bar.list.replaceChildren(row('Stufe', String), row('Preis', l => short(costAt(u, l - 1))), row('Frühestens', l => results.draft ? soonest(results.draft, shown, l) : '…'));
     });
@@ -395,13 +378,16 @@ function createEditor({ send, copy, players }) {
       `Annahmen: ${state.players} Spieler, Karte ${MAPS.find(m => m.id === state.map).name}, ${state.pace} % Abbauzeit. Idealer Lauf: ${r ? clock(r.time) : '?'}`, '',
       'Frühestens | Upgrade | Braucht | Preise der Stufen',
       ...UPGRADES.map(u => u.id).sort((a, b) => time(a) - time(b)).map(id => {
-        const u = upgradeOf(id), parent = parentOf(id);
+        const u = drafted(id), parent = parentOf(id);
         return [r ? soonest(r, id, 1) : '?', `${name(id)} (${id})`, parent ? `${name(parent)} Stufe ${treeValue(id, 'needs.1')}` : 'nichts', Array.from({ length: u.max }, (_, l) => short(costAt(u, l))).join(', ')].join(' | ');
       }), '',
       `Geändert (config.js -> neu): ${own.length || 'nichts'}`,
       ...own.map(([path, v]) => `${path}: ${JSON.stringify(TUNING.fields.get(path).standard)} -> ${JSON.stringify(v)}`), '',
       JSON.stringify(all)].join('\n');
   }
+
+  // Results with a name in front
+  const factTable = rows => table(['', ''], rows.map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show))));
 
   const VIEWS = {
     tree: buildTree,
@@ -412,7 +398,7 @@ function createEditor({ send, copy, players }) {
       for (const { id, group: g } of UPGRADES) {
         if (g !== group) { group = g; rows.push(el('tr', { className: 'group' }, el('th', { colSpan: 7 }, g))); }
         const p = `UPGRADES.${id}.`, focus = () => { if (state.upgrade !== id) { state.upgrade = id; keep(); refresh(); } };
-        const f = (key, props) => cell(field(p + key, { focus, label: `${upgradeOf(id).name}, ${TUNING.fields.get(p + key).label}`, ...props }));
+        const f = (key, props) => cell(field(p + key, { focus, label: `${drafted(id).name}, ${TUNING.fields.get(p + key).label}`, ...props }));
         const pick = own(() => get(p + 'name'), 'button');
         pick.type = 'button';
         pick.addEventListener('click', focus);
@@ -429,13 +415,13 @@ function createEditor({ send, copy, players }) {
         if (shown !== state.upgrade) {
           shown = state.upgrade;
           inputs = inputs.filter(i => !detail.contains(i.input));
-          const u = UPGRADES.find(o => o.id === shown), p = `UPGRADES.${shown}.`, list = el('tbody');
+          const u = upgradeOf(shown), p = `UPGRADES.${shown}.`, list = el('tbody');
           const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit'])];
           detail.replaceChildren(el('div', {}, el('h2', {}, u.name), ...more.map(k => line(p + k))),
             el('div', { className: 'scroll levels' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Stufe', 'Wert', 'Preis', 'Frühestens'].map(t => el('th', { scope: 'col' }, t)))), list)));
           detail.levels = list;
         }
-        const u = upgradeOf(shown), rows = [];
+        const u = drafted(shown), rows = [];
         for (let l = 0; l <= u.max; l++) {
           rows.push(el('tr', {}, ...[String(l), valueText(u, l), l ? short(costAt(u, l - 1)) : '–', l && results.draft ? soonest(results.draft, shown, l) : '–'].map(t => el('td', {}, t))));
         }
@@ -473,19 +459,19 @@ function createEditor({ send, copy, players }) {
       page.append(list('weapons', 'CONFIG.'));
       page.append(el('h2', {}, 'Kraft des Lasers auf der höchsten Stufe'), table(['Taste gehalten', 'Tempo im Vergleich zur Hacke'],
         [0, 1, 2, 3, 4, 5, 7, 10].map((t, i) => el('tr', {}, el('td', {}, `${t} s`), out(r => `× ${num(r.ramp[i][1], 2)}`)))));
-      page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), table(['', ''], [
+      page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), factTable([
         ['Trifft', r => `${whole(r.strike.blocks)} Blöcke, ${num(r.strike.blocks / r.total * 100)} % des Bergs`],
         ['Geld ohne Multiplikatoren', r => short(r.strike.value)],
-      ].map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show)))));
+      ]));
     },
 
     play(page) {
       page.append(list('play', 'CONFIG.'));
-      page.append(el('h2', {}, 'Jetpack, ganz ausgebaut'), table(['', ''], [
+      page.append(el('h2', {}, 'Jetpack, ganz ausgebaut'), factTable([
         ['Voller Tank reicht für', r => `${num(r.jet.seconds)} s, das sind ${whole(r.jet.reach)} Blöcke`],
         ['Vom Shop zum Gipfel', r => `${whole(r.jet.up)} hoch und ${whole(r.jet.across)} quer`],
         ['Reicht das?', r => r.jet.reach >= r.jet.up + r.jet.across ? 'Ja, auch erst hoch und dann quer' : r.jet.reach >= Math.max(r.jet.up, r.jet.across) ? 'Nur auf dem schrägen, direkten Weg' : 'Nein'],
-      ].map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show)))));
+      ]));
     },
 
     display(page) {
@@ -539,7 +525,7 @@ function createEditor({ send, copy, players }) {
   }
   let runParts = () => {};
   function pricesOfAll() {
-    const now = short(UPGRADES.reduce((a, u) => a + sumTo(upgradeOf(u.id), upgradeOf(u.id).max), 0)), before = short(UPGRADES.reduce((a, u) => a + sumTo(u, u.max), 0));
+    const now = short(UPGRADES.reduce((a, u) => a + sumTo(drafted(u.id), drafted(u.id).max), 0)), before = short(UPGRADES.reduce((a, u) => a + sumTo(u, u.max), 0));
     return [now, now === before ? '' : before];
   }
 
@@ -556,7 +542,7 @@ function createEditor({ send, copy, players }) {
     const all = runs.flatMap(([r]) => r.curve), end = Math.max(...runs.map(([r]) => r.time));
     const lo = Math.floor(Math.log10(Math.min(...all.map(p => p[1])))), hi = Math.max(lo + 1, Math.ceil(Math.log10(Math.max(...all.map(p => p[1])))));
     const X = t => 40 + t / end * (w - 48), Y = v => 8 + (1 - (Math.log10(v) - lo) / (hi - lo)) * (h - 30);
-    g.font = '12px Bahnschrift, "DIN Alternate", system-ui, sans-serif';
+    g.font = `12px ${FONT}`;
     g.textBaseline = 'middle';
     g.textAlign = 'right';
     for (let e = lo, every = Math.ceil((hi - lo) / 5); e <= hi; e += every) {

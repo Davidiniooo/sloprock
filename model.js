@@ -63,7 +63,7 @@ function createModel() {
   function work(plain, left, { players, pace }) {
     const S = inTeam(plain, players), mult = multOf(S), rates = layers.map(() => 0);
     const outer = left.findIndex(n => n > 0);
-    const seekers = S.droneCount ? Math.ceil(S.droneSense * S.droneCount - 1e-9) / S.droneCount : 0;
+    const seekers = S.droneCount ? seekersOf(S.droneSense, S.droneCount) / S.droneCount : 0;
     let best = -1, most = 0;
     layers.forEach((l, i) => {
       const pay = left[i] > 0 ? playerRate(S, l) * l.meanValue : 0;
@@ -81,14 +81,14 @@ function createModel() {
     return { rates, best, outer, income: rates.reduce((a, r, i) => a + r * layers[i].meanValue, 0) * mult };
   }
 
-  const priceOf = (id, from, to) => { let sum = 0; for (let l = from; l < to; l++) sum += costAt(UPGRADES.find(o => o.id === id), l); return sum; };
+  const priceOf = (id, from, to) => { let sum = 0; for (let l = from; l < to; l++) sum += costAt(upgradeOf(id), l); return sum; };
   // Levels that have to be bought for a goal, also of the upgrades it needs: id -> up to which one
   function missingFor(goal, level) {
     const missing = {};
     const add = (id, to) => {
       if (to <= Math.max(level[id], missing[id] || 0)) return;
       missing[id] = to;
-      const { needs } = UPGRADES.find(o => o.id === id);
+      const { needs } = upgradeOf(id);
       if (needs[0] && !level[id]) add(...needs);
     };
     add(goal.id, goal.level);
@@ -140,7 +140,7 @@ function createModel() {
         if (isUnlocked(u, level)) continue;
         for (let n = 1; n <= 6 && n <= u.max; n++) {
           const want = missingFor({ id: u.id, level: n }, level);
-          if (Object.keys(want).every(id => id === u.id || paying.has(id) || !isUnlocked(UPGRADES.find(o => o.id === id), level))) break;
+          if (Object.keys(want).every(id => id === u.id || paying.has(id) || !isUnlocked(upgradeOf(id), level))) break;
           const gain = work(statsOf({ ...level, ...want }), left, options).income - now;
           if (gain > now * 1e-6) gains.push({ want, cost: priceOfAll(want, level), gain });
         }
@@ -221,7 +221,7 @@ function createModel() {
     }));
   }
 
-  return { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT, layers, hits, statsOf, noLevels, powerOf, multOf, inTeam, playerRate, droneRate, work, simulate, earliest };
+  return { layers, hits, statsOf, noLevels, powerOf, multOf, inTeam, playerRate, droneRate, work, simulate, earliest };
 }
 
 // How the model calculates, in words: [term, text]

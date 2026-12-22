@@ -7,10 +7,15 @@
   const PW = 0.7, PH = 0.9, HH = PH / 2;
   // Seconds the picture lags behind the server, so that late messages do not jerk. Adapts to the connection.
   const DELAY_MIN = 0.025, DELAY_MAX = 0.2, DELAY_SPARE = 0.02;
-  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', LOBBIES_KEY = 'sloprock-lobbies', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'], COLOR_KEYS = ['sloprock-color', 'sloprock-color-2'];
-  const $ = id => document.getElementById(id);
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const lerp = (a, b, t) => a + (b - a) * t;
+  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'], COLOR_KEYS = ['sloprock-color', 'sloprock-color-2'];
+
+  // A click with the mouse gives the keys back to the game. With the keyboard the button stays selected.
+  function onClick(button, action) {
+    button.addEventListener('click', e => {
+      action();
+      if (e.detail) button.blur();
+    });
+  }
 
   /* ---------- Mountain ---------- */
 
@@ -225,7 +230,7 @@
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) view.addEventListener(type, e => { if (e.pointerId === stick.id) dropStick(); });
 
     const fire = $('fireButton');
-    svg('path', { d: UPGRADES.find(u => u.id === 'laser').icon }, svg('svg', { viewBox: '0 0 24 24' }, fire));
+    fire.append(icon(upgradeOf('laser').icon));
     const setFire = on => {
       fire.classList.toggle('held', on);
       if (on) { padKeys.add('fire'); playerOf(0).moved = true; } else padKeys.delete('fire');
@@ -408,6 +413,7 @@
 
   const queue = [];        // snapshots, queue[0] is the last one already reached
   const arrivals = [];     // of the last second: server clock minus our clock when a snapshot came in
+  let fastest = 0;         // the largest of them
   let delay = DELAY_MIN + DELAY_SPARE;   // what this connection needs to run smoothly
   let shift = null;        // what is added to our clock to get the moment that is drawn
   const drones = [];
@@ -424,7 +430,8 @@
        Real interruptions are left out, no delay could hide those. */
     arrivals.push(s.time - performance.now() / 1000);
     if (arrivals.length > PROTOCOL.TICKS) arrivals.shift();
-    const late = Math.max(...arrivals) - arrivals[arrivals.length - 1];
+    fastest = Math.max(...arrivals);
+    const late = fastest - arrivals[arrivals.length - 1];
     delay = clamp(late > DELAY_MAX ? delay : Math.max(delay - 0.0001, late + DELAY_SPARE), DELAY_MIN, DELAY_MAX);
     queue.push(s);
     // Nothing is drawn while the tab is in the background: just keep the mountain up to date
@@ -476,7 +483,7 @@
   function playBack(dt) {
     if (!queue.length) return;
     // Changes are spread out: the picture runs slightly slower or faster for a moment instead of jumping
-    const goal = Math.max(...arrivals) - delay;
+    const goal = fastest - delay;
     if (shift === null || Math.abs(goal - shift) > 0.5) shift = goal;
     else shift += clamp(goal - shift, -0.3 * dt, 0.1 * dt);
     const now = drawnTime = performance.now() / 1000 + shift;
@@ -484,10 +491,10 @@
     while (queue.length > 1 && queue[1].time <= now) reach(queue[1], false);
     const [from, to = from] = queue;
     const part = to === from ? 0 : clamp((now - from.time) / (to.time - from.time), 0, 1);
-    const move = (el, a, b) => {
+    const move = (o, a, b) => {
       const jump = !b || Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 5;   // back to the start, not a movement
-      el.x = jump ? a.x : lerp(a.x, b.x, part);
-      el.y = jump ? a.y : lerp(a.y, b.y, part);
+      o.x = jump ? a.x : lerp(a.x, b.x, part);
+      o.y = jump ? a.y : lerp(a.y, b.y, part);
     };
     for (const p of from.players) move(people[p.slot], p, to.players.find(q => q.slot === p.slot));
     from.drones.forEach((d, i) => move(drones[i], d, to.drones[i]));
@@ -524,9 +531,6 @@
     }
     return { x: dx ? clamp(x, 0, W) : p.x, y: dy ? Math.min(y, H) : p.y, i: -1 };
   }
-
-  // droneSense = share of the drones that look for the best block. The same ones as in server/sim.js.
-  const isSeeker = d => drones.indexOf(d) < Math.ceil(S.droneSense * drones.length - 1e-9);
 
   /* ---------- Effects ---------- */
 
@@ -694,7 +698,7 @@
   function drawTeam(shown, unit) {
     const crowd = people.filter(p => p.active), foot = vh * 0.88, w = unit * 0.06, h = w * PH / PW, gap = Math.min(w * 2.6, vw * 0.9 / crowd.length);
     ctx.textAlign = 'center';
-    ctx.font = `600 ${Math.round(clamp(gap * 0.15, 10 * dpr, 16 * dpr))}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    ctx.font = `600 ${Math.round(clamp(gap * 0.15, 10 * dpr, 16 * dpr))}px ${FONT}`;
     crowd.forEach((p, k) => {
       const at = SETTLED - 0.5 + 0.12 * k, fall = phase(at, at + 0.5), since = finale.time - at - 0.5;
       if (!fall) return;
@@ -750,7 +754,7 @@
   function updateCamera(dt) {
     const [a, b] = players;
     const sMax = clamp(touch ? Math.min(vh / 14, vw / 18) : Math.min(vh / 20, vw / 26), 12 * dpr, 44 * dpr), sMin = sMax * 0.6;
-    const ease = cam.ready ? 1 - Math.exp(-dt * 7) : 1;
+    const quick = cam.ready ? 1 - Math.exp(-dt * 7) : 1;
     const slow = cam.ready ? 1 - Math.exp(-dt * 3.5) : 1;
     let mx = a.x, my = a.y, want = sMax;
 
@@ -776,11 +780,11 @@
       cam.y = cam.own[0].y;
     }
     cam.s = lerp(cam.s, want, slow);
-    cam.x = lerp(cam.x, mx, ease);
-    cam.y = lerp(cam.y, floorCam(my - 2, cam.s), ease);
+    cam.x = lerp(cam.x, mx, quick);
+    cam.y = lerp(cam.y, floorCam(my - 2, cam.s), quick);
     players.forEach((p, i) => {
-      cam.own[i].x = lerp(cam.own[i].x, p.x, ease);
-      cam.own[i].y = lerp(cam.own[i].y, floorCam(p.y - 1, cam.s), ease);
+      cam.own[i].x = lerp(cam.own[i].x, p.x, quick);
+      cam.own[i].y = lerp(cam.own[i].y, floorCam(p.y - 1, cam.s), quick);
     });
     cam.flash = Math.max(0, cam.flash - dt / C.splitFlash);
     cam.k = clamp(cam.k + (cam.split ? dt : -dt) * 2.2, 0, 1);
@@ -796,7 +800,7 @@
       drawFinale();
       return;
     }
-    const k = cam.k * cam.k * (3 - 2 * cam.k), half = Math.round(vw / 2);
+    const k = ease(cam.k), half = Math.round(vw / 2);
     for (let side = 0; side < 2; side++) {
       const who = side === 0 ? cam.left : 1 - cam.left, own = cam.own[who];
       const jointX = cam.x + (side ? 1 : -1) * vw / 4 / s, width = side ? vw - half : half;
@@ -842,11 +846,14 @@
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(width, vh) / 2);
     g.addColorStop(0.55, color + '00');
     g.addColorStop(1, color + '58');
-    ctx.globalAlpha = strength * strength * (3 - 2 * strength);   // fade out smoothly
+    ctx.globalAlpha = ease(strength);   // fades out smoothly
     ctx.fillStyle = g;
     ctx.fillRect(left, 0, width, vh);
     ctx.globalAlpha = 1;
   }
+
+  // A damaged block is drawn smaller, by this many pixels on each side
+  const insetOf = (i, s) => hurt[i] ? Math.round(s * (0.05 + 0.2 * hurt[i] / 255)) : 0;
 
   function drawView(cx, cy, left, width, s) {
     const ox = left + width / 2 - cx * s, oy = vh / 2 - cy * s;
@@ -865,19 +872,22 @@
 
     for (let y = y0; y <= y1; y++) {
       const py = Y(y), ph = Y(y + 1) - py;
+      // What is behind the blocks first: neighbours of the same colour share one rectangle
+      let color = null, from = 0;
+      for (let x = x0; x <= x1 + 1; x++) {
+        const i = y * W + x, next = x > x1 || !origin[i] ? null : !block[i] || insetOf(i, s) ? GHOST : paletteOf(i).edge;
+        if (next === color) continue;
+        if (color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(X(from), py, X(x) - X(from), ph);
+        }
+        color = next;
+        from = x;
+      }
       for (let x = x0; x <= x1; x++) {
         const i = y * W + x;
-        if (!origin[i]) continue;
-        const px = X(x), pw = X(x + 1) - px;
-        if (!block[i]) {
-          ctx.fillStyle = GHOST;
-          ctx.fillRect(px, py, pw, ph);
-          continue;
-        }
-        const pal = paletteOf(i);
-        const inset = hurt[i] ? Math.round(s * (0.05 + 0.2 * hurt[i] / 255)) : 0;
-        ctx.fillStyle = inset ? GHOST : pal.edge;
-        ctx.fillRect(px, py, pw, ph);
+        if (!block[i]) continue;
+        const px = X(x), pw = X(x + 1) - px, pal = paletteOf(i), inset = insetOf(i, s);
         ctx.fillStyle = pal.fill[hash(x, y, 9) * 4 | 0];
         ctx.fillRect(px + inset, py + inset, pw - gap - inset * 2, ph - gap - inset * 2);
         if (!inset && !solid(x, y - 1)) {
@@ -910,8 +920,11 @@
       ctx.setLineDash([]);
     }
 
-    for (const d of drones) drawDrone(d, ox, oy, s);
+    const seen = (x, y) => x > x0 - 2 && x < x1 + 3 && y > (-oy / s) - 2 && y < (vh - oy) / s + 2;
+    const seekers = seekersOf(S.droneSense, drones.length);   // the same ones as in server/sim.js
+    drones.forEach((d, i) => { if (seen(d.x, d.y) || (d.fire > 0 && seen(d.tx, d.ty))) drawDrone(d, i < seekers, ox, oy, s); });
     for (const b of bits) {
+      if (!seen(b.x, b.y)) continue;
       const z = s * 0.16 * Math.min(1, b.life * 3);
       ctx.fillStyle = b.color;
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
@@ -929,7 +942,7 @@
     ctx.fillStyle = '#ffffff';
     for (const f of floats) {
       ctx.globalAlpha = Math.min(1, f.life * 2);
-      ctx.font = `600 ${Math.round(s * f.size)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+      ctx.font = `600 ${Math.round(s * f.size)}px ${FONT}`;
       ctx.strokeText(f.text, ox + f.x * s, oy + f.y * s);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, ox + f.x * s, oy + f.y * s);
@@ -956,7 +969,7 @@
     box(-1.75, 1.0, 3.5, 0.14, '#52677a');
     box(-2.3, 2.8, 4.6, 0.32, INK);
 
-    const font = k => `600 ${Math.round(s * k)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    const font = k => `600 ${Math.round(s * k)}px ${FONT}`;
     const x = ox + C.shopX * s;
     ctx.textAlign = 'center';
     ctx.fillStyle = INK;
@@ -979,7 +992,7 @@
     if (tag) {
       ctx.fillStyle = INK;
       ctx.textAlign = 'center';
-      ctx.font = `600 ${Math.round(s * 0.42)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+      ctx.font = `600 ${Math.round(s * 0.42)}px ${FONT}`;
       ctx.fillText(tag, x, y - s * (S.jetpack > 0 && p.fuel < 1 ? 1.05 : 0.85));
     }
     ctx.save();
@@ -1121,7 +1134,7 @@
     ctx.restore();
   }
 
-  function drawDrone(d, ox, oy, s) {
+  function drawDrone(d, seeker, ox, oy, s) {
     const x = ox + d.x * s, y = oy + d.y * s;
     if (d.fire > 0 && d.tx >= 0) {
       ctx.globalAlpha = d.fire;
@@ -1138,7 +1151,7 @@
     ctx.roundRect(x - s * 0.26, y - s * 0.12, s * 0.52, s * 0.24, s * 0.08);
     ctx.fill();
     ctx.fillRect(x - s * 0.4, y - s * 0.2, s * 0.8, s * 0.05);
-    ctx.fillStyle = isSeeker(d) ? SEEKER : ORE;
+    ctx.fillStyle = seeker ? SEEKER : ORE;
     ctx.fillRect(x - s * 0.06, y - s * 0.06, s * 0.12, s * 0.12);
   }
 
@@ -1204,6 +1217,14 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     return [w, h];
   }
+  // The mountain on an otherwise empty canvas, with some ground. layer = one pixel per block, its corner goes to ox, oy.
+  function drawMountain(g, layer, ox, oy, s) {
+    g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+    g.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
+    g.drawImage(layer, ox, oy, W * s, (H - MAP_TOP) * s);
+    g.fillStyle = GROUND;
+    g.fillRect(0, oy + (H - MAP_TOP) * s, g.canvas.width, 6 * s);
+  }
   let mapRows = 1;         // including some ground
   const mapView = { zoom: 1, x: 0, y: 0 };
 
@@ -1256,32 +1277,25 @@
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) bigMap.addEventListener(type, e => grips.delete(e.pointerId));
   for (const [id, factor] of [['zoomIn', 1.6], ['zoomOut', 1 / 1.6], ['zoomAll', 0]]) {
-    $(id).addEventListener('click', e => {
-      zoomMap(factor);
-      if (e.detail) $(id).blur();
-    });
+    onClick($(id), () => zoomMap(factor));
   }
 
   function drawBigMap() {
     const scale = mapScale(), { w, h, s, most } = scale, g = bigCtx;
     clampMapView(scale);
-    const ox = Math.round(w / 2 - mapView.x * s), oy = Math.round(h / 2 - mapView.y * s), ground = oy + (H - MAP_TOP) * s;
+    const ox = Math.round(w / 2 - mapView.x * s), oy = Math.round(h / 2 - mapView.y * s);
     bigMap.classList.toggle('zoomed', mapView.zoom > 1);
     $('zoomOut').disabled = $('zoomAll').disabled = mapView.zoom <= 1;
     $('zoomIn').disabled = mapView.zoom >= most;
 
-    g.clearRect(0, 0, w, h);
-    g.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
-    g.drawImage(mapLayer, ox, oy, W * s, (H - MAP_TOP) * s);
-    g.fillStyle = GROUND;
-    g.fillRect(0, ground, w, 6 * s);
+    drawMountain(g, mapLayer, ox, oy, s);
 
     const X = x => ox + x * s, Y = y => oy + (y - MAP_TOP) * s;
     g.fillStyle = INK;
     g.fillRect(X(C.shopX - 2), Y(H - 2.5), 4 * s, 2.5 * s);
     g.fillRect(X(C.shopX - 3), Y(H - 3.5), 6 * s, 1.2 * s);
     g.textAlign = 'center';
-    g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    g.font = `600 ${Math.round(15 * dpr)}px ${FONT}`;
     g.fillText('Shop', Math.max(X(C.shopX), Math.min(ox, 0) + 18 * dpr), Y(H - 3.5) - 7 * dpr);   // not cut off on a large map
     const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
@@ -1310,7 +1324,7 @@
   // Names on a plate in the colour of the player. Where they would cover each other, they are stacked.
   function labelPlayers(g, marks, s, width) {
     const h = 17 * dpr, gap = 2 * dpr, placed = [];
-    g.font = `600 ${Math.round(12 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    g.font = `600 ${Math.round(12 * dpr)}px ${FONT}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const { p, x, foot } of marks.sort((a, b) => b.foot - a.foot)) {
@@ -1334,10 +1348,7 @@
   function buildLayerLegend() {
     const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ...ORES.map(o => [o.name, o.color]), ['Abgetragen', GONE]];
     for (const [name, color] of entries) {
-      const li = document.createElement('li'), key = document.createElement('i');
-      key.style.background = color;
-      li.append(key, name);
-      $('layers').append(li);
+      $('layers').append(el('li', {}, spot(color), name));
     }
   }
 
@@ -1391,12 +1402,8 @@
     const before = replay.done ? minedAt[order[replay.done - 1]] : 0, after = replay.done < n ? minedAt[order[replay.done]] : end;
     const t = clamp(end * (2 * replay.part - replay.done / n), before, after);
     const [w, h] = fitCanvas(replayMap), g = replayCtx, s = Math.min(w / W, h / mapRows);
-    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - mapRows * s) / 2), ground = oy + (H - MAP_TOP) * s;
-    g.clearRect(0, 0, w, h);
-    g.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
-    g.drawImage(replayLayer, ox, oy, W * s, (H - MAP_TOP) * s);
-    g.fillStyle = GROUND;
-    g.fillRect(0, ground, w, 6 * s);
+    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - mapRows * s) / 2);
+    drawMountain(g, replayLayer, ox, oy, s);
     people.forEach((p, k) => {
       const at = trailAt(k, t);
       if (at) markPlayer(g, ox + at[0] * s, oy + (at[1] + HH - MAP_TOP) * s, s, p.color);
@@ -1407,18 +1414,13 @@
     setText($('replayShare'), Math.floor(gone / totalBlocks * 100) + ' % abgetragen');
     $('replayBar').style.setProperty('--part', replay.part);
   }
-  for (const id of ['replayButton', 'replayAgain']) {
-    $(id).addEventListener('click', e => {
-      requestReplay();
-      if (e.detail) $(id).blur();
-    });
-  }
+  for (const id of ['replayButton', 'replayAgain']) onClick($(id), requestReplay);
 
   /* ---------- Orbital strike: aimed on a map (key 1), burns from the sky to the ground ---------- */
 
   const aimMap = $('aimMap'), aimCtx = aimMap.getContext('2d');
   const AIM_SKY = 34;                 // rows of sky above the world, there the thin beams meet
-  const aim = { x: 0, y: 0, angle: 0, keys: new Set(), hold: 0, fired: false, view: null };
+  const aim = { x: 0, y: 0, angle: 0, keys: new Set(), hold: 0, fired: false, view: null, counted: '' };
   let orbital = null;                 // the one burning: { slot, x, y, angle, tick }
 
   const orbitalTime = () => drawnTime - orbital.tick / PROTOCOL.TICKS;
@@ -1512,14 +1514,12 @@
   function turnAim(by) { aim.angle = clamp(aim.angle + by, -C.orbitalAngle, C.orbitalAngle); }
 
   function drawAim() {
-    const [w, h] = fitCanvas(aimMap), g = aimCtx, rows = H + AIM_SKY + 6, s = Math.min(w / W, h / rows);
+    const [w, h] = fitCanvas(aimMap), g = aimCtx, rows = H + AIM_SKY + 6, s = Math.min(w / W, h / rows), wide = orbitalWidthOf(level.orbital);
     const middle = Math.round((w - W * s) / 2), sky = Math.round((h - rows * s) / 2) + AIM_SKY * s;
     aim.view = { ox: middle, oy: sky, s };
     const [qx, qy] = quake(orbitalPower() * 0.6), ox = middle + qx, oy = sky + qy, X = x => ox + x * s, Y = y => oy + y * s;
-    g.clearRect(0, 0, w, h);
-    g.imageSmoothingEnabled = s < 1;
-    g.drawImage(mapLayer, ox, Y(MAP_TOP), W * s, (H - MAP_TOP) * s);
-    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle, orbitalWidthOf(level.orbital)), half = orbitalWidthOf(level.orbital) / 2, ready = orbitalReady();
+    drawMountain(g, mapLayer, ox, Y(MAP_TOP), s);
+    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle, wide), half = wide / 2, ready = orbitalReady();
     if (!orbital) {   // where it would hit
       const at = (along, side) => [X(aim.x + dx * along + dy * side), Y(aim.y + dy * along - dx * side)];
       g.fillStyle = ready ? C.orbitalColor : '#8fa3b3';
@@ -1541,8 +1541,13 @@
     for (const p of people) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
     drawOrbital(g, X, Y, s);
 
-    const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle, orbitalWidthOf(level.orbital)).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
-    setText($('aimHits'), `trifft ${hit.toLocaleString('de-DE')} Blöcke`);
+    // Many cells on a large mountain: only counted again when something has changed
+    const target = [MOUNTAIN.id, aim.x, aim.y, aim.angle, wide, minedBlocks].join();
+    if (target !== aim.counted) {
+      aim.counted = target;
+      const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle, wide).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
+      setText($('aimHits'), `trifft ${whole(hit)} Blöcke`);
+    }
     setText($('aimDegrees'), `${num(aim.angle, 0)}°`.replace('-0', '0').replace('-', '−'));
     if (document.activeElement !== $('aimAngle')) $('aimAngle').value = aim.angle;
     setText($('aimState'), !S.orbital ? 'Noch nicht freigeschaltet. Ihr bekommt ihn im Shop.' : orbital ? 'Feuer!' : orbitalWait > 0 ? `Lädt noch ${Math.ceil(orbitalWait)} s` : won ? 'Der Berg ist weg.' : 'Bereit');
@@ -1560,7 +1565,7 @@
   $('aimAngle').max = C.orbitalAngle;
   $('aimAngle').addEventListener('input', () => { aim.angle = +$('aimAngle').value; });
   $('aimAngle').addEventListener('change', () => $('aimAngle').blur());   // gives the keys back
-  $('aimFire').addEventListener('click', e => { fireOrbital(); if (e.detail) $('aimFire').blur(); });
+  onClick($('aimFire'), fireOrbital);
 
   /* ---------- New game: everybody votes for the size of the mountain ----------
 
@@ -1571,52 +1576,39 @@
   function buildMapChoice() {
     const shapes = MAPS.map(mountainShape), widest = Math.max(...shapes.map(m => m.W)), highest = Math.max(...shapes.map(m => m.H));
     MAPS.forEach((m, k) => {
-      const { W: w, H: h, heights } = shapes[k], el = document.createElement('button');
-      el.type = 'button';
-      el.dataset.map = m.id;
+      const { W: w, H: h, heights } = shapes[k];
       // All of them at the same scale, so the sizes can be compared
-      const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, el);
       const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
-      svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }, picture);
-      for (const [tag, text] of [['b', m.name], ['span', `${heights.reduce((a, v) => a + v, 0).toLocaleString('de-DE')} Blöcke`], ['span', m.info], ['span', '']]) {
-        const part = document.createElement(tag);
-        part.textContent = text;
-        el.append(part);
-      }
-      el.lastChild.className = 'votes';
-      el.addEventListener('click', () => {
+      const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }));
+      const button = el('button', { type: 'button' }, picture, el('b', {}, m.name), el('span', {}, `${whole(heights.reduce((a, v) => a + v, 0))} Blöcke`), el('span', {}, m.info), el('span', { className: 'votes' }));
+      button.dataset.map = m.id;
+      button.addEventListener('click', () => {
         send({ t: 'vote', p: voter, map: m.id });
         // With two at this browser it is the other one's turn, if there is no vote from there yet
         if (two() && vote && !vote.votes[players[1 - voter].slot]) voter = 1 - voter;
         updateVote();
       });
-      $('mapChoice').append(el);
+      $('mapChoice').append(button);
     });
   }
+  const icon = d => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d }));
+  // Spot in the colour of a player or of whatever a line of text stands for
+  const spot = (color, className = '') => el('i', { className, style: `background: ${color}` });
   // The player as in the game, without anything in the hand
   function figure(color) {
-    const e = svg('svg', { viewBox: '0 0 30 36', class: 'figure', 'aria-hidden': 'true' });
-    svg('rect', { width: 30, height: 36, rx: 7, fill: color }, e);
-    for (const x of [10, 19]) svg('rect', { x, y: 11, width: 4.5, height: 7, fill: INK }, e);
-    return e;
+    return svg('svg', { viewBox: '0 0 30 36', class: 'figure', 'aria-hidden': 'true' }, svg('rect', { width: 30, height: 36, rx: 7, fill: color }),
+      ...[10, 19].map(x => svg('rect', { x, y: 11, width: 4.5, height: 7, fill: INK })));
   }
   const paint = (figure, color) => { if (figure.firstChild.getAttribute('fill') !== color) figure.firstChild.setAttribute('fill', color); };
   function pencil(label) {
-    const b = document.createElement('button'), icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, b);
-    svg('path', { d: 'M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3' }, icon);
-    b.type = 'button';
-    b.className = 'pencil';
-    b.title = label;
-    b.setAttribute('aria-label', label);
-    return b;
+    return el('button', { type: 'button', className: 'pencil', title: label, 'aria-label': label }, icon('M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3'));
   }
   // One place per slot. Those at this browser have a pencil next to the name.
   function buildLobby() {
     PLAYERS.forEach(({ color }, slot) => {
-      const li = document.createElement('li'), name = document.createElement('span'), edit = pencil('Name und Farbe ändern'), state = document.createElement('small');
+      const edit = pencil('Name und Farbe ändern'), li = el('li', {}, figure(color), el('span'), edit, el('small'));
       const mine = () => players.findIndex(p => p.slot === slot);
       edit.addEventListener('click', () => openLook(mine(), li));
-      li.append(figure(color), name, edit, state);
       li.addEventListener('click', () => { if (mine() >= 0) { voter = mine(); updateVote(); } });
       $('lobby').append(li);
     });
@@ -1692,19 +1684,9 @@
   const listed = (k, sum) => k >= FROM_DRONES || sum > 0 || people[k].active;
   function buildIncomeTable() {
     [...SOURCES, { name: 'Zusammen' }].forEach(({ name, color }) => {
-      const tr = document.createElement('tr'), th = document.createElement('th');
-      const sum = document.createElement('td'), share = document.createElement('td');
-      th.scope = 'row';
-      if (color) {
-        const key = document.createElement('i');
-        key.style.background = color;
-        th.append(key);
-      }
-      const title = document.createElement('span');
-      title.textContent = name;
+      const title = el('span', {}, name), sum = el('td'), share = el('td');
+      const tr = el('tr', {}, el('th', { scope: 'row' }, color ? spot(color) : null, title), sum, share);
       titles.push(title);
-      th.append(title);
-      tr.append(th, sum, share);
       $('incomeRows').append(tr);
       cells.push([sum, share]);
       rowsOf.push(tr);
@@ -1738,7 +1720,7 @@
     const end = incomeTime - series.time, startOf = i => end - (n - i) * series.step;
     const hover = hoverX === null ? -1 : Math.floor((hoverX - PLOT.left) / slot);
 
-    g.font = '13px Bahnschrift, "DIN Alternate", system-ui, sans-serif';
+    g.font = `13px ${FONT}`;
     g.textAlign = 'right';
     g.textBaseline = 'middle';
     for (let v = 0; v <= top + tick / 2; v += tick) {
@@ -1785,16 +1767,8 @@
   function showTip(row, step, start, x, w) {
     const tip = $('tip');
     tip.textContent = '';
-    const line = (value, name, color) => {
-      const p = document.createElement('p'), key = document.createElement('i'), b = document.createElement('b');
-      if (color) key.style.background = color;
-      b.textContent = short(value / step) + ' /s';
-      p.append(key, b, name);
-      tip.append(p);
-    };
-    const head = document.createElement('p');
-    head.textContent = `${clock(start)} bis ${clock(start + step)}`;
-    tip.append(head);
+    const line = (value, name, color) => tip.append(el('p', {}, color ? spot(color) : el('i'), el('b', {}, short(value / step) + ' /s'), name));
+    tip.append(el('p', {}, `${clock(start)} bis ${clock(start + step)}`));
     for (let k = SOURCES.length - 1; k >= 0; k--) if (k >= FROM_DRONES || row[k] > 0) line(row[k], k < FROM_DRONES ? nameOf(k) : SOURCES[k].name, SOURCES[k].color);
     line(row.reduce((a, v) => a + v, 0), 'Zusammen');
     tip.hidden = false;
@@ -1805,10 +1779,9 @@
   chart.addEventListener('pointermove', e => { hoverX = e.offsetX; drawIncome(); });
   chart.addEventListener('pointerleave', () => { hoverX = null; drawIncome(); });
   for (const b of document.querySelectorAll('#ranges button')) {
-    b.addEventListener('click', e => {
+    onClick(b, () => {
       range = b.dataset.range;
       for (const o of document.querySelectorAll('#ranges button')) o.setAttribute('aria-pressed', String(o === b));
-      if (e.detail) b.blur();
       drawIncome();
     });
   }
@@ -1816,16 +1789,9 @@
   /* ---------- Panels and shop ---------- */
 
   // The shop is a skill tree: position (at), connections (needs) and icons come from config.js.
-  const SVG = 'http://www.w3.org/2000/svg';
   const nodes = [];
   let shown = UPGRADES[0];   // upgrade explained below the tree
 
-  function svg(tag, attributes, parent) {
-    const el = document.createElementNS(SVG, tag);
-    for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
-    parent?.append(el);
-    return el;
-  }
   function buildTree() {
     const tree = $('tree');
     // Empty columns and rows at the edges are left out
@@ -1833,36 +1799,28 @@
     const cols = Math.max(...UPGRADES.map(u => u.at[0])) + 1 - left, lines = Math.max(...UPGRADES.map(u => u.at[1])) + 1 - top;
     tree.style.setProperty('--cols', cols);
     tree.style.setProperty('--rows', lines);
-    const links = svg('svg', { class: 'links', viewBox: `0 0 ${cols} ${lines}`, preserveAspectRatio: 'none' }, tree);
+    const links = svg('svg', { class: 'links', viewBox: `0 0 ${cols} ${lines}`, preserveAspectRatio: 'none' });
+    tree.append(links);
 
     for (const u of UPGRADES) {
       const x = u.at[0] - left, y = u.at[1] - top, parent = neededBy(u);
       const bend = parent && bendOf(parent.at, u.at, UPGRADES.filter(o => o !== u && o !== parent).map(o => o.at));
-      const link = parent && svg('path', { d: `M${parent.at[0] - left + 0.5} ${parent.at[1] - top + 0.5}Q${bend[0] - left + 0.5} ${bend[1] - top + 0.5} ${x + 0.5} ${y + 0.5}` }, links);
+      const link = parent && svg('path', { d: `M${parent.at[0] - left + 0.5} ${parent.at[1] - top + 0.5}Q${bend[0] - left + 0.5} ${bend[1] - top + 0.5} ${x + 0.5} ${y + 0.5}` });
+      if (link) links.append(link);
 
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'node';
-      el.style.gridArea = `${y + 1} / ${x + 1}`;
-      const [tile, name, cost] = ['tile', 'name', 'cost'].map(c => {
-        const span = document.createElement('span');
-        span.className = c;
-        el.append(span);
-        return span;
-      });
-      svg('path', { d: u.icon }, svg('svg', { viewBox: '0 0 24 24' }, tile));
-      name.textContent = u.name;
+      const cost = el('span', { className: 'cost' });
+      const node = el('button', { type: 'button', className: 'node' }, el('span', { className: 'tile' }, icon(u.icon)), el('span', { className: 'name' }, u.name), cost);
+      node.style.gridArea = `${y + 1} / ${x + 1}`;
       const show = () => { if (shown !== u) { shown = u; updatePanel(); } };
-      el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(); });
-      el.addEventListener('focus', show);
-      el.addEventListener('click', e => {
+      node.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(); });
+      node.addEventListener('focus', show);
+      onClick(node, () => {
         shown = u;
         if (!touch) buy(u);   // a finger cannot look first, so there is a button for buying
         updatePanel();
-        if (e.detail) el.blur();
       });
-      tree.append(el);
-      nodes.push({ u, el, cost, link });
+      tree.append(node);
+      nodes.push({ u, node, cost, link });
     }
   }
 
@@ -1873,37 +1831,35 @@
     const [dx, dy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[key];
     const linked = u => u.needs[0] === shown.id || shown.needs[0] === u.id;
     let best = null, least = Infinity;
-    for (const { u, el } of nodes) {
+    for (const { u, node } of nodes) {
       const x = u.at[0] - shown.at[0], y = u.at[1] - shown.at[1];
       const ahead = x * dx + y * dy, aside = Math.abs(x * dy) + Math.abs(y * dx);
       if (ahead <= 0 || aside > ahead) continue;
       const way = ahead + 2 * aside - (linked(u) ? 1.5 : 0);
-      if (way < least) { least = way; best = { u, el }; }
+      if (way < least) { least = way; best = { u, node }; }
     }
     if (!best) return;
     document.activeElement.blur();
     shown = best.u;
-    best.el.scrollIntoView({ block: 'nearest' });
+    best.node.scrollIntoView({ block: 'nearest' });
     updatePanel();
   }
 
-  // Colours and prices in the tree, text below it. Returns whether anything is affordable.
+  // Colours and prices in the tree, text below it.
   // Too far from the stand everything can be looked at, but nothing bought.
   function updateTree() {
-    let any = false;
     const here = canShop(buyer);
-    for (const { u, el, cost, link } of nodes) {
+    for (const { u, node, cost, link } of nodes) {
       const l = level[u.id], open = unlocked(u), max = l >= u.max, price = costOf(u);
       const ready = open && !max && canAfford(price), can = ready && here;
-      any = any || ready;
       setText(cost, max ? 'Max' : open ? short(price) : 'gesperrt');
-      el.classList.toggle('can', can);
-      el.classList.toggle('ready', ready && !here);
-      el.classList.toggle('max', max);
-      el.classList.toggle('locked', !open);
-      el.classList.toggle('shown', u === shown);
-      el.setAttribute('aria-disabled', String(!can));
-      el.style.setProperty('--level', (l / u.max).toFixed(3));
+      node.classList.toggle('can', can);
+      node.classList.toggle('ready', ready && !here);
+      node.classList.toggle('max', max);
+      node.classList.toggle('locked', !open);
+      node.classList.toggle('shown', u === shown);
+      node.setAttribute('aria-disabled', String(!can));
+      node.style.setProperty('--level', (l / u.max).toFixed(3));
       if (link) link.classList.toggle('open', open);
     }
     const u = shown, l = level[u.id], max = l >= u.max, now = u.show(valueOf(u, l), l);
@@ -1920,10 +1876,9 @@
     $('upBuy').setAttribute('aria-disabled', String(!here || !canBuy()));
     $('shopFar').hidden = here;
     if (!here) setText($('shopFar'), `Zu weit weg zum Kaufen. Zum Stand: ${wayToShop(buyer)} Blöcke`);
-    return any;
   }
   // Holding the button keeps buying, like holding the key
-  const canBuy = () => unlocked(shown) && level[shown.id] < shown.max && canAfford(costOf(shown));
+  const canBuy = (u = shown) => unlocked(u) && level[u.id] < u.max && canAfford(costOf(u));
   let buying = 0;
   const stopBuying = () => { clearTimeout(buying); buying = 0; };
   function keepBuying(wait) {
@@ -1934,10 +1889,7 @@
   $('upBuy').addEventListener('pointerdown', () => { stopBuying(); keepBuying(450); });
   $('upBuy').addEventListener('click', e => { if (e.detail) $('upBuy').blur(); else buy(shown); });
   for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, stopBuying);
-  $('maxAll').addEventListener('click', e => {
-    send({ t: 'maxAll' });
-    if (e.detail) $('maxAll').blur();
-  });
+  onClick($('maxAll'), () => send({ t: 'maxAll' }));
 
   const shopDistance = p => Math.hypot(p.x - C.shopX, p.y - H);
   const wayToShop = p => p.x > C.shopX ? `← ${Math.round(shopDistance(p))}` : `${Math.round(shopDistance(p))} →`;
@@ -1962,7 +1914,7 @@
     editorOpen = id === 'editor';
     if (id === 'shop') {
       releaseKeys(buyer);   // the keys belong to the skill tree now
-      if (touch) nodes.find(n => n.u === shown).el.scrollIntoView({ block: 'center', inline: 'center' });   // it may be larger than the screen
+      if (touch) nodes.find(n => n.u === shown).node.scrollIntoView({ block: 'center', inline: 'center' });   // it may be larger than the screen
     }
     if (id === 'incomeScreen') send({ t: 'income' });
     if (id === 'notesScreen') openNotes();
@@ -1995,10 +1947,9 @@
   }
 
   for (const [win, button] of Object.entries(WINDOWS)) {
-    if (button) $(button).addEventListener('click', e => {
+    if (button) onClick($(button), () => {
       if (win === 'shop' && !isOpen(win)) toggleShop(players.find(atShop) || buyer);
       else toggleWindow(win);
-      if (e.detail) $(button).blur();
     });
   }
   for (const b of document.querySelectorAll('.close')) b.addEventListener('click', () => showWindow(null));
@@ -2040,7 +1991,7 @@
 
   function openChat() {
     if (vote) return;
-    if (['mapScreen', 'incomeScreen', 'replay', 'menu', 'notes', 'notesScreen', 'orbital', 'newGame', 'editor'].some(isOpen)) showWindow(null);   // they would cover it
+    if (Object.keys(WINDOWS).some(id => id !== 'shop' && isOpen(id))) showWindow(null);   // they would cover it
     releaseKeys();
     $('chatForm').hidden = false;
     $('chatButton').hidden = true;
@@ -2055,16 +2006,7 @@
     chatInput.blur();
   }
   function addMessage({ slot, color, name, text }, old) {
-    const li = document.createElement('li');
-    if (slot === null) li.className = 'note';
-    else {
-      const key = document.createElement('i'), who = document.createElement('b');
-      key.className = 'person';
-      key.style.background = COLORS[color ?? slot].color;
-      who.textContent = name;
-      li.append(key, who, ' ');
-    }
-    li.append(text);
+    const li = slot === null ? el('li', { className: 'note' }, text) : el('li', {}, spot(COLORS[color ?? slot].color, 'person'), el('b', {}, name), ' ', text);
     // Old messages only show up while the chat is open
     if (old) li.classList.add('old');
     else setTimeout(() => li.classList.add('old'), C.chatSeconds * 1000);
@@ -2124,9 +2066,7 @@
   nameField(lookInput, () => looking);
   lookInput.addEventListener('keydown', e => { if (!e.isComposing && ['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) closeLook(); });
   COLORS.forEach((_, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.append(figure('#000000'));
+    const b = el('button', { type: 'button' }, figure('#000000'));
     b.addEventListener('click', () => {
       keep(browser, COLOR_KEYS[looking], String(i));
       send({ t: 'color', p: looking, color: i });
@@ -2203,11 +2143,15 @@
     if (!error) noteText.value = '';
   }
   $('noteSave').addEventListener('click', () => { saveNote(); noteText.focus(); });
-  noteText.addEventListener('keydown', e => {
-    if (e.isComposing) return;
-    if (e.code === 'Escape') { e.stopPropagation(); showWindow(null); }
-    if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); }
-  });
+  // Ctrl+Enter saves, Esc leaves
+  function noteKeys(area, save, leave) {
+    area.addEventListener('keydown', e => {
+      if (e.isComposing) return;
+      if (e.code === 'Escape') { e.stopPropagation(); leave(); }
+      if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    });
+  }
+  noteKeys(noteText, saveNote, () => showWindow(null));
 
   /* ---------- All notes: read, edit, delete, copy ---------- */
 
@@ -2234,43 +2178,22 @@
     list.scrollTop = at;
   }
   function noteItem(note) {
-    const li = document.createElement('li'), row = document.createElement('div');
-    const part = (tag, className, text) => {
-      const el = document.createElement(tag);
-      el.className = className;
-      el.textContent = text;
-      return el;
-    };
-    const button = (text, action) => {
-      const el = part('button', '', text);
-      el.type = 'button';
-      el.addEventListener('click', action);
-      row.append(el);
-    };
-    row.className = 'buttons';
-    li.append(part('h2', '', note.head));
+    const row = el('div', { className: 'buttons' }), li = el('li', {}, el('h2', {}, note.head));
+    const button = (text, onclick) => row.append(el('button', { type: 'button', onclick }, text));
     if (editing && editing.id === note.id) {
-      const area = part('textarea', 'edit', '');
+      const area = el('textarea', { className: 'edit', value: editing.text, rows: Math.min(14, editing.text.split('\n').length + 2), maxLength: C.noteLength, 'aria-label': 'Notiz bearbeiten' });
       const save = () => {
         if (!area.value.trim() || editing.sent) return;
         editing.sent = send({ t: 'noteEdit', id: note.id, text: area.value });
         if (!editing.sent) setText($('notesState'), 'Keine Verbindung, nicht gespeichert.');
       };
       const cancel = () => { editing = null; drawNotes(); };
-      area.value = editing.text;
-      area.rows = Math.min(14, editing.text.split('\n').length + 2);
-      area.maxLength = C.noteLength;
-      area.setAttribute('aria-label', 'Notiz bearbeiten');
       area.addEventListener('input', () => { editing.text = area.value; });
-      area.addEventListener('keydown', e => {
-        if (e.isComposing) return;
-        if (e.code === 'Escape') { e.stopPropagation(); cancel(); }
-        if (['Enter', 'NumpadEnter'].includes(e.code) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
-      });
+      noteKeys(area, save, cancel);
       button('Speichern', save);
       button('Abbrechen', cancel);
       li.append(area, row);
-      if (note.gone) li.append(part('p', 'facts', 'Diese Notiz wurde inzwischen von jemand anderem geändert oder gelöscht. Kopiert euren Text, wenn ihr ihn behalten wollt.'));
+      if (note.gone) li.append(el('p', { className: 'facts' }, 'Diese Notiz wurde inzwischen von jemand anderem geändert oder gelöscht. Kopiert euren Text, wenn ihr ihn behalten wollt.'));
       setTimeout(() => {
         if (!area.isConnected) return;
         area.focus({ preventScroll: !!editing?.caret });
@@ -2283,14 +2206,13 @@
       if (deleting === note.id) { deleting = null; send({ t: 'noteDelete', id: note.id }); } else deleting = note.id;
       drawNotes();
     });
-    li.append(part('p', 'text', note.text), part('p', 'facts', note.facts), row);
+    li.append(el('p', { className: 'text' }, note.text), el('p', { className: 'facts' }, note.facts), row);
     return li;
   }
   // The modern way to copy only exists with https or on localhost
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch {
-      const area = document.createElement('textarea');
-      area.value = text;
+      const area = el('textarea', { value: text });
       document.body.append(area);
       area.select();
       const done = document.execCommand('copy');
@@ -2387,10 +2309,13 @@
   setInterval(checkLag, 1000);
   document.addEventListener('visibilitychange', () => { lag.paused = true; });
 
+  let uiTime = 0;          // since the panels were last updated
+  const shareFormat = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2 });
   const clockFormat = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
 
-  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  // The server sends its state 5 times a second, with that comes all of this. Without it the main loop does it.
   function updatePanel() {
+    uiTime = 0;
     setText($('money'), cheat ? '∞' : short(Math.floor(money)));
     $('cheat').hidden = !cheat;
     setText($('cheatButton'), cheat ? 'Cheat-Modus ausschalten' : 'Cheat-Modus einschalten');
@@ -2398,8 +2323,8 @@
     setText($('playClock'), clock(Math.floor(playTime)));
     setText($('dayClock'), clockFormat.format(new Date()) + ' Uhr');
     setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)} Tempo` : ''));
-    setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
-    updateMenu();
+    setText($('progress'), shareFormat.format(Math.floor(minedBlocks / totalBlocks * 10000) / 100) + ' % abgetragen');
+    if (isOpen('menu')) updateMenu();
     updateVote();
     updateLag();
     $('intro').hidden = minedBlocks >= 8;
@@ -2407,13 +2332,14 @@
     $('orbitalButton').classList.toggle('can', orbitalReady());
     $('fireButton').hidden = !S.laser;
     setText($('orbitalState'), orbital ? 'feuert' : orbitalWait > 0 ? `${Math.ceil(orbitalWait)} s` : 'bereit');
-    $('shopButton').classList.toggle('can', updateTree());
+    $('shopButton').classList.toggle('can', UPGRADES.some(u => canBuy(u)));
+    if (isOpen('shop')) updateTree();
     const near = players.some(canShop);
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
     $('shopWay').hidden = near;
     setText($('shopWay'), wayToShop(p));
     setText($('mapTitle'), $('progress').textContent);
-    setText($('mapCount'), `${minedBlocks.toLocaleString('de-DE')} von ${totalBlocks.toLocaleString('de-DE')} Blöcken`);
+    setText($('mapCount'), `${whole(minedBlocks)} von ${whole(totalBlocks)} Blöcken`);
     drawMap();
   }
 
@@ -2436,20 +2362,13 @@
     const list = crowd.map(p => p.slot + p.color + nameOf(p.slot)).join();
     if ($('crowd').dataset.list === list) return;
     $('crowd').dataset.list = list;
-    $('crowd').textContent = '';
-    for (const p of crowd) {
-      const li = document.createElement('li'), key = document.createElement('i');
-      key.className = 'person';
-      key.style.background = p.color;
-      li.append(key, nameOf(p.slot));
-      $('crowd').append(li);
-    }
+    $('crowd').replaceChildren(...crowd.map(p => el('li', {}, spot(p.color, 'person'), nameOf(p.slot))));
   }
 
   function win() {
     const m = Math.floor(playTime / 60);
     $('replayButton').hidden = false;
-    $('winText').textContent = $('replayText').textContent = `${totalBlocks.toLocaleString('de-DE')} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
+    $('winText').textContent = $('replayText').textContent = `${whole(totalBlocks)} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
     $('win').hidden = false;
     $('win').classList.toggle('late', finale.time === 0);
   }
@@ -2461,7 +2380,7 @@
 
   /* ---------- Main loop ---------- */
 
-  let last = performance.now(), uiTime = 0, incomeWait = 0;
+  let last = performance.now(), incomeWait = 0;
 
   function frame(now) {
     const dt = clamp((now - last) / 1000, 0, 0.1), real = performance.now();
@@ -2480,10 +2399,7 @@
     if (isOpen('mapScreen')) drawBigMap();
     if (isOpen('replay')) updateReplay(dt);
     uiTime += dt;
-    if (uiTime > 0.2) {
-      uiTime = 0;
-      updatePanel();
-    }
+    if (uiTime > 0.3) updatePanel();
     incomeWait += dt;
     if (incomeWait > 1) {
       incomeWait = 0;

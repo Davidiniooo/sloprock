@@ -7,8 +7,6 @@ let MOUNTAIN = null;
 
 const { mountainShape, useMountain } = (() => {
   const C = CONFIG;
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   function hash(x, y, s) {
     let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s + C.seed, 1274126177);

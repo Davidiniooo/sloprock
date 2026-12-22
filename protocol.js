@@ -1,7 +1,7 @@
 'use strict';
 
 /* Binary messages from the server to the browsers. Used by both sides, so they always match.
-   Everything rare (joining, buying, money) is sent as JSON instead, see server/server.js. */
+   Everything rare (joining, buying, money) is sent as JSON instead, see server/lobby.js. */
 const PROTOCOL = (() => {
   const SNAPSHOT = 1, WORLD = 2;
   const GONE = 255;                                   // damage of a block that is no longer there

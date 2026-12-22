@@ -3,6 +3,7 @@
 /* Puts changed upgrades into the text of config.js, for the skill tree editor in the game.
    Only the values change: comments, order, formulas and icons stay as they are. */
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const { writeSafely } = require('./files.js');
 const ROOT = path.join(__dirname, '..');
 
 // Where the values of an object literal stand: key -> [from, to]. text[start] is its opening brace.
@@ -72,8 +73,7 @@ function writeConfig(changes, expected, { file = path.join(ROOT, 'config.js'), b
   const names = Object.keys(expected);
   if (names.length !== Object.keys(now).length || names.some(name => now[name] !== expected[name])) return false;
   if (backup) fs.writeFileSync(backup, old);
-  fs.writeFileSync(file + '.tmp', text);
-  fs.renameSync(file + '.tmp', file);
+  writeSafely(file, text);
   return true;
 }
 
