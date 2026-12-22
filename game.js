@@ -297,7 +297,8 @@
       if (!t.laser) people[t.slot].swing = 1;
       if (quiet) continue;
       if (!t.laser) burst(x + 0.5 - t.dir[0] * 0.5, y + 0.5 - t.dir[1] * 0.5, blockColor(t.i), 2);
-      if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), color: ore[t.i] ? oreOf(t.i).color : '#ffffff', life: 1 });
+      if (t.gain > 0) floats.push({ x: x + 0.5, y: y + 0.2, text: '+' + short(t.gain), color: ore[t.i] ? oreOf(t.i).color : '#ffffff', life: 1, size: 0.5 });
+      if (t.luck > 0) floats.push({ x: x + 0.5, y: y - 0.45, text: '+' + short(t.luck), color: GOLD, life: 1.5, size: 0.68 });   // above the other one
     }
     for (const [i, damage] of s.changes) {
       hurt[i] = damage;
@@ -406,7 +407,7 @@
 
   const finale = { time: Infinity, parts: [], line: [] };
   const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const DIAMOND = ORES[ORES.length - 1];
+  const DIAMOND = ORES[ORES.length - 1], CUT = [[0.28, 0.2], [0.72, 0.2], [0.92, 0.42], [0.5, 0.88], [0.08, 0.42]];
   const FINALE_PARTS = 1500;                        // about this many squares stand for the mountain
   const ease = t => t * t * (3 - 2 * t);
   const phase = (from, to) => clamp((finale.time - from) / (to - from), 0, 1);
@@ -513,7 +514,7 @@
       ctx.closePath();
       ctx.fill();
     };
-    const [a, b, c, d, e] = DIAMOND.shape[0], m = [0.36, 0.42], n = [0.64, 0.42], top = [0.5, 0.2];
+    const [a, b, c, d, e] = CUT, m = [0.36, 0.42], n = [0.64, 0.42], top = [0.5, 0.2];
     area([a, b, c, d, e], DIAMOND.color);
     area([a, m, e], '#d9fbff');
     area([a, top, m], '#b6f7ff');
@@ -526,7 +527,7 @@
   /* ---------- Colours ---------- */
 
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
-  const ORE = '#6fe0e4', SEEKER = '#ff3030', INK = '#16242f';
+  const ORE = '#6fe0e4', SEEKER = '#ff3030', GOLD = '#ffd23f', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
   const SHADES = [0.94, 0.98, 1.02, 1.07];
   const PALETTE = LAYERS.map(l => ({
@@ -704,13 +705,13 @@
     for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
 
     ctx.textAlign = 'center';
-    ctx.font = `600 ${Math.round(s * 0.5)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
     ctx.lineJoin = 'round';
     ctx.lineWidth = s * 0.14;
     ctx.strokeStyle = INK;
     ctx.fillStyle = '#ffffff';
     for (const f of floats) {
       ctx.globalAlpha = Math.min(1, f.life * 2);
+      ctx.font = `600 ${Math.round(s * f.size)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
       ctx.strokeText(f.text, ox + f.x * s, oy + f.y * s);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, ox + f.x * s, oy + f.y * s);
@@ -720,16 +721,8 @@
   }
 
   function drawOre(kind, px, py, w, h) {
-    const area = points => {
-      ctx.beginPath();
-      for (const [x, y] of points) ctx.lineTo(px + x * w, py + y * h);
-      ctx.fill();
-    };
     ctx.fillStyle = kind.color;
-    kind.shape.forEach(area);
-    if (!kind.shine) return;
-    ctx.fillStyle = '#ffffff';
-    area(kind.shine);
+    ctx.fillRect(px + w * 0.3, py + h * 0.3, w * 0.4, h * 0.4);
   }
 
   // Stand at the start: 4 blocks wide, on the ground
@@ -973,10 +966,14 @@
     const shop = W / 52, z = W / 80;   // marker sizes, independent of the mountain size
     mapCtx.fillRect(C.shopX - shop / 2, H - MAP_TOP - shop * 0.75, shop, shop * 0.75);
     for (const d of drones) mapCtx.fillRect(d.x - z / 5, d.y - MAP_TOP - z / 5, z / 2.5, z / 2.5);
-    for (const p of people) {
+    // Our own on top
+    for (const p of [...people.filter(q => !players.includes(q)), ...players]) {
       if (!p.active) continue;
+      const w = W / 34, h = w * 1.2, x = clamp(p.x - w / 2, 0, W - w), y = p.y + HH - MAP_TOP - h;
+      mapCtx.fillStyle = INK;
+      mapCtx.fillRect(x - w * 0.14, y - w * 0.14, w * 1.28, h + w * 0.28);
       mapCtx.fillStyle = p.color;
-      mapCtx.fillRect(p.x - z / 2, p.y - MAP_TOP - z * 0.8, z, z);
+      mapCtx.fillRect(x, y, w, h);
     }
     drawOrbital(mapCtx, x => x, y => y - MAP_TOP, 1);
   }
@@ -1058,11 +1055,13 @@
     const z = Math.max(0.8 * s, 3 * dpr);
     for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
     const crowd = people.filter(p => p.active);
-    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color, crowd.length > 1 ? names[p.slot] || String(p.slot + 1) : '');
+    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
+    if (crowd.length > 1) labelPlayers(g, crowd.map(p => ({ p, x: X(p.x), foot: Y(p.y + HH) })), s, w);
     drawOrbital(g, X, Y, s);
   }
-  function markPlayer(g, x, foot, s, color, label = '') {
-    const w = Math.max(PW * s, 6 * dpr), h = w * 1.25;
+  const markWidth = s => Math.max(PW * s, 9 * dpr);
+  function markPlayer(g, x, foot, s, color) {
+    const w = markWidth(s), h = w * 1.25;
     g.beginPath();
     g.roundRect(x - w / 2, foot - h, w, h, w * 0.22);
     g.lineWidth = 2.5 * dpr;
@@ -1070,11 +1069,36 @@
     g.stroke();
     g.fillStyle = color;
     g.fill();
-    if (!label) return;
-    g.fillStyle = INK;
+  }
+  // Dark or white text, whichever is easier to read on that colour
+  function inkOn(color) {
+    const light = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(v => v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0.05);
+    return light(color) / light(INK) > 1.05 / light(color) ? INK : '#ffffff';
+  }
+  // Names on a plate in the colour of the player. Where they would cover each other, they are stacked.
+  function labelPlayers(g, marks, s, width) {
+    const h = 22 * dpr, gap = 3 * dpr, placed = [];
+    g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
     g.textAlign = 'center';
-    g.font = `600 ${Math.round(13 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
-    g.fillText(label, x, foot - h - 5 * dpr);
+    g.textBaseline = 'middle';
+    for (const { p, x, foot } of marks.sort((a, b) => b.foot - a.foot)) {
+      const text = names[p.slot] || String(p.slot + 1), w = Math.max(h, g.measureText(text).width + 14 * dpr);
+      const left = clamp(x - w / 2, gap, Math.max(gap, width - w - gap));
+      let top = foot - markWidth(s) * 1.25 - h - 5 * dpr;
+      for (let hit; (hit = placed.find(o => left < o.left + o.w + gap && o.left < left + w + gap && top < o.top + h + gap && o.top < top + h + gap));) top = hit.top - h - gap - 0.01;
+      placed.push({ left, top, w });
+      g.beginPath();
+      g.roundRect(left, top, w, h, 4 * dpr);
+      g.lineWidth = 2 * dpr;
+      g.strokeStyle = INK;
+      g.stroke();
+      g.fillStyle = p.color;
+      g.fill();
+      g.fillStyle = inkOn(p.color);
+      g.fillText(text, left + w / 2, top + h / 2 + dpr);
+    }
+    g.textBaseline = 'alphabetic';
   }
   function buildLayerLegend() {
     const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ...ORES.map(o => [o.name, o.color]), ['Abgetragen', GONE]];
@@ -1999,7 +2023,7 @@
     $('cheatButton').setAttribute('aria-pressed', String(cheat));
     setText($('playClock'), clock(Math.floor(playTime)));
     setText($('dayClock'), clockFormat.format(new Date()) + ' Uhr');
-    setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)}` : ''));
+    setText($('rate'), short(rate) + ' pro Sekunde' + (teamActive() ? `, Team + ${pct(S.teamBonus)} Tempo` : ''));
     setText($('progress'), (Math.floor(minedBlocks / totalBlocks * 10000) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + ' % abgetragen');
     updateMenu();
     updateVote();

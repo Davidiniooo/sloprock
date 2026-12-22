@@ -98,10 +98,41 @@ function createEditor({ send, copy, players }) {
     if (props.wide) input.classList.add('wide');
     if (props.className) input.classList.add(props.className);
     input.value = plain(get(path));
-    input.addEventListener('focus', () => { current = f; explain(null); if (input.select && f.type === 'number') input.select(); props.focus?.(); });
+    input.addEventListener('focus', () => { current = f; explain(null); showRange(input); if (input.select && f.type === 'number') input.select(); props.focus?.(); });
+    input.addEventListener('blur', () => showRange(null));
     inputs.push({ f, input });
     mark(inputs[inputs.length - 1]);
     return input;
+  }
+  // Small label at the selected value: what is allowed there
+  const limits = f => f.type === 'number' ? [f.min, f.max] : null;
+  const between = ([low, high]) => {
+    // Rounded so that both ends are still allowed
+    const cut = (v, up) => { const d = 10 ** (Math.floor(Math.log10(Math.abs(v) || 1)) - 2); return +((up ? Math.ceil : Math.floor)(+(v / d).toPrecision(8)) * d).toPrecision(6); };
+    const show = v => Math.abs(v) >= 1e6 ? (v < 0 ? '-' : '') + short(Math.abs(v)) : num(v, 6);
+    return `${show(cut(low, true))} bis ${show(cut(high, false))}`;
+  };
+  let asked = 0;
+  function showRange(input) {
+    const box = $('tuneRange'), f = input && current, mine = ++asked;
+    box.hidden = !f || !['number', 'text'].includes(f.type);
+    if (box.hidden) return;
+    const unit = f.unit ? ` ${f.unit}` : '', whole = f.int ? ', ohne Komma' : '';
+    const place = text => {
+      setText(box, text);
+      const at = input.getBoundingClientRect(), wide = box.offsetWidth, below = at.bottom + 4 + box.offsetHeight < innerHeight - 60;
+      box.style.left = `${Math.max(8, Math.min(innerWidth - wide - 8, at.left))}px`;
+      box.style.top = `${below ? at.bottom + 4 : at.top - 4 - box.offsetHeight}px`;
+    };
+    if (f.type === 'text') { place(`Erlaubt: 1 bis ${f.max} Zeichen`); return; }
+    // The other values may leave less room than the limits of the field. The worker finds out how much.
+    const { [f.path]: _, ...others } = state.draft, { changes } = TUNING.merge(TUNING.live, others);
+    place('Erlaubt: …');
+    ask(changes || {}, ({ range }) => {
+      if (mine !== asked) return;
+      const less = range && (range[0] !== f.min || range[1] !== f.max);
+      place(`Erlaubt: ${between(range || limits(f))}${unit}${whole}${less ? ', passend zu den anderen Werten' : ''}`);
+    }, { range: f.path, starts: [get(f.path), live(f)] });
   }
   // Line at the bottom: what the selected value means
   function explain(problem) {
@@ -109,8 +140,7 @@ function createEditor({ send, copy, players }) {
     $('tuneReset').hidden = !f || get(f.path) === f.standard;
     $('tuneHelp').classList.toggle('bad', !!problem);
     if (!f) { setText($('tuneHelp'), 'Klickt einen Wert an, dann steht hier, was er bewirkt. Pfeil hoch und runter ändern ihn schrittweise.'); return; }
-    const range = f.type === 'number' ? `${num(f.min, 3)} bis ${num(f.max, 3)}${f.unit ? ' ' + f.unit : ''}` : '';
-    setText($('tuneHelp'), problem || [f.label, f.info, range, `Standard: ${f.type === 'choice' ? f.choices.find(([id]) => id === f.standard)[1] : plain(f.standard)}`].filter(Boolean).join(' · '));
+    setText($('tuneHelp'), problem || [f.label, f.info, `Standard: ${f.type === 'choice' ? f.choices.find(([id]) => id === f.standard)[1] : plain(f.standard)}`].filter(Boolean).join(' · '));
   }
   // A result. show(r) gets the result for the draft. Bold if it is different from now, which the title tells.
   function out(show, tag = 'td') {
@@ -129,14 +159,14 @@ function createEditor({ send, copy, players }) {
   const results = { live: null, draft: null, error: null };
   let worker = null, wanted = 0, liveFor = '', timer = 0, answers = new Map();
 
-  function ask(changes, done) {
+  function ask(changes, done, more) {
     if (!worker) {
       worker = new Worker('balance-worker.js');
       worker.onmessage = ({ data }) => { const f = answers.get(data.id); answers.delete(data.id); f?.(data); };
       worker.onerror = () => { results.error = 'Der Rechner ist abgestürzt.'; refresh(); };
     }
     answers.set(++wanted, done);
-    worker.postMessage({ id: wanted, changes, map: state.map, players: state.players, pace: state.pace / 100 });
+    worker.postMessage({ id: wanted, changes, map: state.map, players: state.players, pace: state.pace / 100, ...more });
   }
   function calculateSoon() {
     clearTimeout(timer);
@@ -299,7 +329,7 @@ function createEditor({ send, copy, players }) {
   };
   const line = path => {
     const f = TUNING.fields.get(path);
-    return el('label', { className: 'line', title: f.info }, el('span', {}, f.label), field(path, { wide: f.type === 'text' }), el('small', {}, f.unit || ''));
+    return el('label', { className: 'line', title: f.info }, el('span', {}, f.label), field(path, { wide: f.type === 'text' }), el('small', {}, f.type === 'number' ? `${between(limits(f))}${f.unit ? ' ' + f.unit : ''}` : ''));
   };
   const list = (tab, start, filter = () => true) => el('div', { className: 'lines' }, ...[...TUNING.fields.values()].filter(f => f.tab === tab && f.path.startsWith(start) && filter(f)).map(f => line(f.path)));
 
@@ -344,7 +374,7 @@ function createEditor({ send, copy, players }) {
         setText(before, b && `jetzt ${b}`);
       }
     };
-    for (const n of [1, 2, 4, 8]) $('tunePlayers').append(button(String(n), () => { state.players = n; changed(); }, { 'data-n': n }));
+    for (const n of [1, 2, 3, 4, 8]) $('tunePlayers').append(button(String(n), () => { state.players = n; changed(); }, { 'data-n': n }));
     for (const m of MAPS) $('tuneMaps').append(button(m.name, () => { state.map = m.id; changed(); }, { 'data-map': m.id }));
     const changed = () => { keep(); refresh(); calculateSoon(); };
     $('tunePace').addEventListener('input', () => { state.pace = +$('tunePace').value; changed(); });
@@ -417,7 +447,7 @@ function createEditor({ send, copy, players }) {
 
     // The mountain that is played right now would be a different one
     const mountain = results.live && results.draft && results.live.shape !== results.draft.shape && n > 0;
-    setText($('tuneState'), state.message || (results.error ? results.error : n ? `${n} ${n === 1 ? 'Änderung' : 'Änderungen'} im Entwurf${mountain ? '. Der Berg wird neu gebaut, das Abgebaute ist dann weg' : ''}` : Object.keys(TUNING.live).length ? `${Object.keys(TUNING.live).length} Werte weichen von config.js ab` : 'Alle Werte wie in config.js'));
+    setText($('tuneState'), state.message || (results.error ? results.error : n ? `${n} ${n === 1 ? 'Änderung' : 'Änderungen'} im Entwurf${mountain ? '. Der Berg wird neu gebaut, das Abgebaute ist dann weg' : ''}` : Object.keys(TUNING.live).length ? `${Object.keys(TUNING.live).length} ${Object.keys(TUNING.live).length === 1 ? 'Wert weicht' : 'Werte weichen'} von config.js ab` : 'Alle Werte wie in config.js'));
     $('tuneState').classList.toggle('bad', !!results.error);
     $('tuneApply').disabled = !n || !!results.error;
     $('tuneDiscard').disabled = !n;
@@ -430,6 +460,7 @@ function createEditor({ send, copy, players }) {
     inputs = [];
     outputs = [];
     current = null;
+    showRange(null);
     const page = $('tunePage');
     page.textContent = '';
     page.scrollTop = 0;
@@ -439,6 +470,7 @@ function createEditor({ send, copy, players }) {
 
   for (const [id, name] of TABS) $('tuneTabs').append(button(name, () => showTab(id), { 'data-tab': id }));
   buildRun();
+  $('tunePage').addEventListener('scroll', () => showRange(null), { passive: true });
   const restart = () => { state.message = ''; keep(); showTab(state.tab); calculateSoon(); };
   $('tuneReset').addEventListener('click', () => {
     if (!current) return;
@@ -499,6 +531,7 @@ function createEditor({ send, copy, players }) {
     closed() {
       if (!state.open) return;
       state.open = false;
+      showRange(null);
       keep();
       worker?.terminate();   // gives the memory back
       worker = null;

@@ -9,12 +9,12 @@ const PROTOCOL = (() => {
   const KEYS = { left: 1, right: 2, up: 4, down: 8, fire: 16 };   // bits of the pressed keys
   const TICKS = 60;                                   // steps of the game per second
   const SCALE = 24, SHIFT = 64;                       // drone positions are sent in 1/24 blocks, from -64 to 2666
-  const HEAD = 5, PLAYER = 16, DRONE = 9, STRIKE = 10, CHANGE = 5;
+  const HEAD = 5, PLAYER = 16, DRONE = 9, STRIKE = 14, CHANGE = 5;
 
   const dirIndex = dir => DIRS.findIndex(d => d[0] === dir[0] && d[1] === dir[1]);
 
   /* One snapshot = where everybody is, plus what happened since the last one:
-     strikes [{ slot, i, dir, gain, laser }], changes = Map of block index -> damage (0 to GONE) */
+     strikes [{ slot, i, dir, gain, luck, laser }] (luck = what lucky finds added, not in gain), changes = Map of block index -> damage (0 to GONE) */
   function encodeSnapshot({ tick, players, drones, strikes, changes }) {
     const size = HEAD + 1 + players.length * PLAYER + 2 + drones.length * DRONE + 2 + strikes.length * STRIKE + 4 + changes.size * CHANGE;
     const v = new DataView(new ArrayBuffer(size));
@@ -46,6 +46,7 @@ const PROTOCOL = (() => {
       v.setUint8(o + 1, dirIndex(s.dir) | (s.laser ? 4 : 0));
       v.setUint32(o + 2, s.i, true);
       v.setFloat32(o + 6, s.gain, true);
+      v.setFloat32(o + 10, s.luck, true);
       o += STRIKE;
     }
     v.setUint32(o, changes.size, true); o += 4;
@@ -77,7 +78,7 @@ const PROTOCOL = (() => {
     }
     n = v.getUint16(o, true);
     for (o += 2; n > 0; n--, o += STRIKE) {
-      s.strikes.push({ slot: v.getUint8(o), dir: DIRS[v.getUint8(o + 1) & 3], laser: v.getUint8(o + 1) > 3, i: v.getUint32(o + 2, true), gain: v.getFloat32(o + 6, true) });
+      s.strikes.push({ slot: v.getUint8(o), dir: DIRS[v.getUint8(o + 1) & 3], laser: v.getUint8(o + 1) > 3, i: v.getUint32(o + 2, true), gain: v.getFloat32(o + 6, true), luck: v.getFloat32(o + 10, true) });
     }
     n = v.getUint32(o, true);
     for (o += 4; n > 0; n--, o += CHANGE) s.changes.push([v.getUint32(o, true), v.getUint8(o + 4)]);

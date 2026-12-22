@@ -67,8 +67,10 @@ const CONFIG = {
   mapMaxBlock: 24,        // closest zoom: pixels per block
 
   // Income chart
-  historyStep: 5,         // seconds per bar
+  historyStep: 5,         // seconds per bar. The recent ones move on five times in that time
   historyMax: 60,         // at most this many bars
+
+  rateSeconds: 5,         // the income per second is the average of this time, new every second
 
   // The end: first the effect, then the time-lapse
   finaleSeconds: 9,       // from the last block to the time-lapse
@@ -103,15 +105,11 @@ const LAYERS = [
 /* Ores, from common to precious. Each nest in the rock is one kind.
    hp, value: compared to the rock around it, so the same ore pays more further inside.
    chance: how often in each layer, from the outside in, compared to the other ores there.
-   shape: polygons in a block of size 1. Each ore has its own, so that nobody depends on the colour.
-   shine: a lighter part on top. */
+   All look the same apart from the colour: a small square in the block. */
 const ORES = [
-  { name: 'Kupfer',  hp: 1.3, value: 6,  chance: [100, 90, 74, 62, 50, 45], color: '#c8703a',
-    shape: [[[.3, .3], [.7, .3], [.7, .7], [.3, .7]]] },
-  { name: 'Smaragd', hp: 1.7, value: 14, chance: [0, 10, 26, 38, 44, 46], color: '#22c76a',
-    shape: [[[.36, .18], [.64, .18], [.8, .36], [.8, .64], [.64, .82], [.36, .82], [.2, .64], [.2, .36]]] },
-  { name: 'Diamant', hp: 3,   value: 60, chance: [0, 0, 0, 0, 6, 9], color: '#8af4ff',
-    shape: [[[.28, .2], [.72, .2], [.92, .42], [.5, .88], [.08, .42]]], shine: [[.28, .2], [.5, .42], [.08, .42]] },
+  { name: 'Kupfer',  hp: 1.3, value: 6,  chance: [100, 90, 74, 62, 50, 45], color: '#c8703a' },
+  { name: 'Smaragd', hp: 1.7, value: 14, chance: [0, 10, 26, 38, 44, 46], color: '#22c76a' },
+  { name: 'Diamant', hp: 3,   value: 60, chance: [0, 0, 0, 0, 6, 9], color: '#8af4ff' },
 ];
 
 const TOOLS = [
@@ -144,10 +142,9 @@ const PLAYERS = [
 const SOURCES = [
   ...PLAYERS.map((p, i) => ({ name: `Spieler ${i + 1}`, color: p.chart })),
   { name: 'Drohnen',    color: '#0f97a3' },
-  { name: 'Team-Bonus', color: '#2f62b8' },
   { name: 'Glücksfund', color: '#a071d6' },
 ];
-const FROM_DRONES = PLAYERS.length, FROM_TEAM = FROM_DRONES + 1, FROM_LUCK = FROM_DRONES + 2;
+const FROM_DRONES = PLAYERS.length, FROM_LUCK = FROM_DRONES + 1;
 
 /* ---------- Number formats ---------- */
 
@@ -263,7 +260,7 @@ const UPGRADES = [
   { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach könnt ihr an jedem Ort kaufen, nicht nur am Stand.',
     kind: 'add', from: 0, step: 1, show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
     needs: ['valueMult', 10], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
-  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Mehr Wert, solange mindestens zwei Spieler nah beieinander sind.',
+  { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Ihr und eure Drohnen baut schneller ab, solange mindestens zwei Spieler nah beieinander sind.',
     kind: 'add', from: 0.1, step: 0.1, show: v => '+ ' + pct(v),     max: 9,  cost: 100,  growth: 3.8,
     needs: ['valueMult', 2], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 

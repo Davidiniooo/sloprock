@@ -416,10 +416,10 @@ button:disabled { opacity: .45; cursor: default; }
 #editor .draft { background: #cfe0ea !important; font-weight: 600; }
 #editor input:focus, #editor select:focus { box-shadow: 0 0 0 2px var(--ink); }
 #editor input.bad { background: var(--ink) !important; color: #fff; }
-#editor .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 5px 28px; margin-bottom: 8px; }
+#editor .lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 5px 28px; margin-bottom: 8px; }
 #editor .line { display: flex; align-items: center; gap: 8px; }
 #editor .line span { flex: 1; }
-#editor .line small { width: 82px; color: var(--muted); font-size: 13px; }
+#editor .line small { width: 132px; color: var(--muted); font-size: 13px; }
 #tuneDetail { position: sticky; left: 0; display: grid; grid-template-columns: minmax(300px, 1fr) auto; gap: 24px; margin-top: 14px; padding: 14px; border-radius: 6px; background: var(--sky); }
 #tuneDetail > div:first-child { display: grid; gap: 6px; align-content: start; }
 #tuneDetail .line span { flex: 0 0 96px; }
@@ -444,6 +444,7 @@ button:disabled { opacity: .45; cursor: default; }
 #tuneRun input[type="range"] { width: 100%; margin: 0; accent-color: var(--ink); }
 #tuneRun #tuneStage { width: calc(100% - 30px); margin-left: 31px; }   /* right below the curve it belongs to */
 #editor footer { display: flex; align-items: center; gap: 14px; min-height: 34px; padding-top: 8px; border-top: 1px solid var(--line); }
+#tuneRange { position: fixed; z-index: 5; padding: 5px 9px; border-radius: 4px; background: var(--ink); color: #fff; pointer-events: none; white-space: nowrap; }
 #tuneHelp { flex: 1; color: var(--muted); font-size: 15px; }
 #tuneHelp.bad, #tuneState.bad { color: var(--ink); font-weight: 600; }
 

@@ -95,7 +95,7 @@ const MODEL = createModel();
   /* ---------- Layer table ---------- */
 
   function showLayers() {
-    const S = M.statsOf(state.level), power = M.powerOf(S), mult = M.multOf(S, options.players);
+    const S = M.inTeam(M.statsOf(state.level), options.players), power = M.powerOf(S), mult = M.multOf(S);
     const pay = M.layers.map(l => M.playerRate(S, l) * options.pace * l.meanValue * mult), most = Math.max(...pay);
     $('layerRows').textContent = '';
     M.layers.forEach((l, i) => {

@@ -3,7 +3,9 @@
 /* Calculates in the background what the values in the editor (editor.js) lead to, so that the game
    does not stutter. Has its own copy of all values, the game does not notice the draft.
    In:  { id, changes, map, players, pace }   changes = everything that differs from config.js
-   Out: { id, error } or { id, result }, see calculate */
+   Out: { id, error } or { id, result }, see calculate
+   In:  { id, changes, range, starts }   range = path of a number, see TUNING.range
+   Out: { id, range: [low, high] or null } */
 importScripts('config.js', 'tuning.js', 'mountain.js', 'model.js');
 
 const STAGES = 20;   // the ideal run is described at this many + 1 moments
@@ -21,7 +23,7 @@ function calculate({ changes, map, players, pace }) {
     return { t, left: sample.left, ...look(level, sample.left) };
   }
   function look(level, left) {
-    const S = model.statsOf(level), power = model.powerOf(S), mult = model.multOf(S, players), now = model.work(S, left, { players, pace }).income;
+    const plain = model.statsOf(level), S = model.inTeam(plain, players), power = model.powerOf(S), mult = model.multOf(S), now = model.work(plain, left, { players, pace }).income;
     return {
       level, power, mult, income: now,
       dronePower: S.droneCount ? power * S.dronePower : 0,
@@ -79,6 +81,7 @@ function calculate({ changes, map, players, pace }) {
 
 onmessage = ({ data }) => {
   try {
+    if (data.range) { postMessage({ id: data.id, range: TUNING.range(data.range, data.changes, data.starts) }); return; }
     const error = TUNING.check(data.changes);
     postMessage(error ? { id: data.id, error } : { id: data.id, result: calculate(data) });
   } catch (error) {

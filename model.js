@@ -36,8 +36,13 @@ function createModel() {
   const statsOf = level => Object.fromEntries(UPGRADES.map(u => [u.id, valueOf(u, level[u.id])]));
   const noLevels = () => Object.fromEntries(UPGRADES.map(u => [u.id, 0]));
   const powerOf = S => S.hitDamage * S.toolPower;
-  const multOf = (S, players) =>
-    S.valueMult * (1 + S.luck * (CONFIG.luckMultiplier - 1)) * (players > 1 ? 1 + S.teamBonus : 1);
+  const multOf = S => S.valueMult * (1 + S.luck * (CONFIG.luckMultiplier - 1));
+  // The team bonus makes hits, laser and drones faster. The rates below take what this returns.
+  const inTeam = (S, players) => {
+    if (players < 2 || !S.teamBonus) return S;
+    const f = 1 + S.teamBonus;
+    return { ...S, droneSpeed: S.droneSpeed * f, ...(S.laser ? { laser: S.laser * f } : { hitRate: S.hitRate * f }) };
+  };
 
   // Average over plain and ore blocks of a layer. rate(hp) = blocks per second.
   const mean = (l, rate) => 1 / l.kinds.reduce((a, k) => a + k.share / rate(k.hp), 0);
@@ -55,8 +60,8 @@ function createModel() {
   /* Who works where: players take the layer that pays best per second. Drones take the
      outermost layer that is left. With droneSense that share of them digs pits down to
      the layer that pays best per shot, so it breaks as many blocks in each layer on the way. Returns rates per layer and the income. */
-  function work(S, left, { players, pace }) {
-    const mult = multOf(S, players), rates = layers.map(() => 0);
+  function work(plain, left, { players, pace }) {
+    const S = inTeam(plain, players), mult = multOf(S), rates = layers.map(() => 0);
     const outer = left.findIndex(n => n > 0);
     const seekers = S.droneCount ? Math.ceil(S.droneSense * S.droneCount - 1e-9) / S.droneCount : 0;
     let best = -1, most = 0;
@@ -147,7 +152,7 @@ function createModel() {
     return { time: t, level, buys, samples, done, money };
   }
 
-  return { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT, layers, hits, statsOf, noLevels, powerOf, multOf, playerRate, droneRate, work, simulate };
+  return { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT, layers, hits, statsOf, noLevels, powerOf, multOf, inTeam, playerRate, droneRate, work, simulate };
 }
 
 // How the model calculates, in words: [term, text]
@@ -160,7 +165,8 @@ function modelFormulas() {
     ['mit Flächenschaden', `dazu ${M.SPLASH_TARGETS} × Schlagtempo ÷ Schläge der Nachbarblöcke, aber höchstens 3 × Lauftempo. Im Schnitt sind ${M.SPLASH_TARGETS} der 8 Nachbarn noch da.`],
     ['mit Laserbohrer', 'Blöcke/s × Laserbohrer'],
     ['Blöcke/s der Drohnen', `Anzahl × Drohnentempo ÷ (Schläge + ${num(M.DRONE_FLIGHT)}). Die Schläge zählen mit Schaden × Drohnenkraft, die ${num(M.DRONE_FLIGHT)} ist der Flug zum nächsten Block (mit Zielsuche ${num(M.SEEKER_FLIGHT)}).`],
-    ['Geld pro Block', `Wert der Schicht (${ORES.map(o => `${o.name} × ${o.value}`).join(', ')}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund) × (1 + Team-Bonus)`],
+    ['Geld pro Block', `Wert der Schicht (${ORES.map(o => `${o.name} × ${o.value}`).join(', ')}) × Blockwert × (1 + ${C.luckMultiplier - 1} × Glücksfund)`],
+    ['Team-Bonus', 'Schlagtempo, Laserbohrer und Drohnentempo × (1 + Team-Bonus), ab zwei Spielern'],
     ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
     ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
     ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) und der Orbitalschlag fehlen, weil sie davon abhängen, wie ihr sie einsetzt.'],

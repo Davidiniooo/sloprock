@@ -65,7 +65,7 @@ const TUNING = (() => {
     ['maxFall', 'Höchstes Falltempo', 'Bl./s', 1, 50, 'Schneller fällt niemand.'],
     ['climbFactor', 'Klettertempo', '× Lauftempo', 0, 4, 'Klettern = Lauftempo × dieser Wert.'],
     ['luckMultiplier', 'Glücksfund bringt', '× Wert', 1, 1000, 'So viel zahlt ein Block bei einem Glücksfund. Die Chance ist der Wert des Upgrades.'],
-    ['teamRadius', 'Team-Bonus bis Abstand', 'Bl.', 0, 5000, 'So nah müssen zwei Spieler beieinander sein.'],
+    ['teamRadius', 'Team-Bonus bis Abstand', 'Bl.', 0, 5000, 'So nah müssen zwei Spieler beieinander sein, damit alle schneller abbauen.'],
     ['droneRange', 'Drohnen: Flugweite pro Schuss', 'Bl.', 0.1, 200, 'So weit fliegt eine Drohne in der Zeit für einen Schuss.'],
     ['droneSight', 'Drohnen: Sichtweite', 'Bl.', 1, 300, 'In diesem Umkreis suchen sie ihr Ziel.', true],
     ['droneStep', 'Drohnen: Grubentiefe', 'Bl.', 1, 100, 'So viel tiefer als die Nachbarspalte graben Drohnen mit Zielsuche höchstens.', true],
@@ -73,8 +73,9 @@ const TUNING = (() => {
   numbers('display', [
     ['splitFlash', 'Splitscreen: Leuchten', 's', 0.05, 20, 'So lange leuchtet der Rand beim Teilen.'],
     ['mapMaxBlock', 'Karte: größter Zoom', 'px pro Block', 2, 100, 'Größe eines Blocks beim nächsten Zoom.'],
-    ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen.'],
+    ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen. In dieser Zeit rücken sie fünfmal weiter.'],
     ['historyMax', 'Einnahmen: Säulen', '', 4, 200, 'So viele Säulen gibt es höchstens.', true],
+    ['rateSeconds', 'Geld pro Sekunde: Schnitt', 's', 1, 60, 'Über so viele Sekunden wird gemittelt. Die Zahl ändert sich jede Sekunde.', true],
     ['finaleSeconds', 'Ende: Animation', 's', 8, 60, 'Vom letzten Block bis zum Zeitraffer.'],
     ['replaySeconds', 'Zeitraffer: Länge', 's', 2, 300, 'So lange läuft er.'],
     ['trailStep', 'Zeitraffer: Spielerposition alle', 's', 0.5, 60, 'Kleiner ist genauer, macht aber den Spielstand größer.'],
@@ -123,15 +124,16 @@ const TUNING = (() => {
   const REACH = {
     hitDamage: [0.001, 1e12], toolPower: [0.001, 1e15], hitRate: [0.1, 60], splash: [0, 10], laser: [0, 500], orbital: [1, 36000],
     moveSpeed: [0.5, 50], jumpHeight: [0, 200], reach: [1, 60], jetpack: [1, 50], jetTank: [0.1, 3600], jetCharge: [0.05, 3600],
-    valueMult: [0, 1e12], luck: [0, 1], shopAnywhere: [0, 1], teamBonus: [0, 1e6], droneCount: [0, 300], dronePower: [0, 1e6], droneSpeed: [0.01, 60], droneSense: [0, 1],
+    valueMult: [0, 1e12], luck: [0, 1], shopAnywhere: [0, 1], teamBonus: [0, 10], droneCount: [0, 300], dronePower: [0, 1e6], droneSpeed: [0.01, 60], droneSense: [0, 1],
   };
   for (const u of UPGRADES) {
     const p = `UPGRADES.${u.id}.`;
     add('upgrades', p + 'name', 'Name', '', text(24));
     add('upgrades', p + 'info', 'Beschreibung', 'Steht im Shop.', text(400));
     add('upgrades', p + 'kind', 'Art', 'plus: Start + pro Stufe × Stufe. mal: Start × pro Stufe ^ Stufe. frei: wie plus, aber auf Stufe 0 gibt es nichts.', { type: 'choice', choices: Object.entries(KIND_NAMES) });
-    add('upgrades', p + 'from', 'Start', 'Wert auf Stufe 0 (bei „frei“ gedacht).', { min: -1e9, max: 1e12 });
-    add('upgrades', p + 'step', 'Pro Stufe', 'Kommt mit jeder Stufe dazu, oder wird mit jeder Stufe malgenommen.', { min: -1e9, max: 1e9 });
+    const int = u.id === 'droneCount';   // there are only whole drones
+    add('upgrades', p + 'from', 'Start', 'Wert auf Stufe 0 (bei „frei“ gedacht).', { min: -1e9, max: 1e12, int });
+    add('upgrades', p + 'step', 'Pro Stufe', 'Kommt mit jeder Stufe dazu, oder wird mit jeder Stufe malgenommen.', { min: -1e9, max: 1e9, int });
     if (u.limit !== undefined) add('upgrades', p + 'limit', 'Höchstens', 'Größer wird der Wert nie.', { min: 0, max: 1e12 });
     add('upgrades', p + 'max', 'Stufen', 'So oft kann man es kaufen.', { min: 1, max: u.id === 'toolPower' ? TOOLS.length - 1 : 300, int: true });
     add('upgrades', p + 'cost', 'Erster Preis', 'Preis der ersten Stufe.', { min: 0, max: 1e15 });
@@ -202,6 +204,31 @@ const TUNING = (() => {
     set(changes);
     try { return conflict(); } finally { set(before); }
   }
+  /* Between which values a number may be, as long as everything else stays as in changes.
+     starts = values to begin with, the first one that works is used. Returns [low, high], or null if
+     something else is wrong. Searches by halving: what is allowed is always one piece. */
+  function range(path, changes, starts) {
+    const f = fields.get(path), before = live;
+    set(changes);
+    const fits = v => { write(f, v); return !conflict(); };
+    try {
+      const start = [...starts, f.standard].find(fits);
+      if (start === undefined) return null;
+      return [f.min, f.max].map(end => {
+        if (fits(end)) return end;
+        let good = start, bad = end;
+        for (let n = 0; n < 60 && Math.abs(bad - good) > (f.int ? 1 : Math.abs(good) * 1e-4 + 1e-9); n++) {
+          // Far apart: in the middle of the digits, otherwise it takes ages to get down from 1e15
+          let v = good > 0 && bad / good > 100 ? Math.sqrt(good * bad) : (good + bad) / 2;
+          if (f.int) v = Math.trunc(v);
+          if (v === good || v === bad) break;
+          if (fits(v)) good = v; else bad = v;
+        }
+        const round = Math.abs(good) < 1e-6 ? 0 : +good.toPrecision(3);   // 0.1 instead of 0.09999
+        return fits(round) ? round : good;
+      });
+    } finally { set(before); }
+  }
   // Adds draft to changes. Values as in config.js are left out. Returns { changes } or { error }.
   function merge(changes, draft) {
     const next = { ...changes };
@@ -214,5 +241,5 @@ const TUNING = (() => {
     return { changes: next };
   }
 
-  return { fields, read, set, clean, check, merge, KIND_NAMES, get live() { return live; } };
+  return { fields, read, set, clean, check, range, merge, KIND_NAMES, get live() { return live; } };
 })();
