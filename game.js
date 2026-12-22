@@ -19,6 +19,7 @@
 
   /* ---------- Mountain ---------- */
 
+  let peak;                // topmost row with rock in it
   let W, H, hash, origin, ore, snow, totalBlocks;   // the mountain being played, origin = untouched state
   let block;               // 0 = empty, otherwise layer index + 1
   let hurt;                // damage, 0 to PROTOCOL.GONE
@@ -27,6 +28,7 @@
 
   function loadMountain(id) {
     ({ W, H, hash, origin, ore, snow, total: totalBlocks } = useMountain(id));
+    peak = Math.floor(origin.findIndex(Boolean) / W);
     block = Uint8Array.from(origin);
     hurt = new Uint8Array(W * H);
     minedAt = new Uint16Array(W * H);
@@ -739,7 +741,8 @@
 
   const canvas = $('view'), ctx = canvas.getContext('2d', { alpha: false });
   let vw = 1, vh = 1, dpr = 1;
-  const cam = { s: 0, x: 0, y: 0, split: false, k: 0, left: 0, flash: 0, own: [{ x: 0, y: 0 }, { x: 0, y: 0 }], ready: false };
+  const cam = { s: 0, x: 0, y: 0, split: false, k: 0, left: 0, flash: 0, own: [{ x: 0, y: 0 }, { x: 0, y: 0 }], ready: false, far: 0, near: 0 };
+  let overview = false;    // zoomed out until the whole mountain is visible (key M), one goes on playing meanwhile
 
   function resize() {
     dpr = Math.min(2, devicePixelRatio || 1);
@@ -754,6 +757,9 @@
   function updateCamera(dt) {
     const [a, b] = players;
     const sMax = clamp(touch ? Math.min(vh / 14, vw / 18) : Math.min(vh / 20, vw / 26), 12 * dpr, 44 * dpr), sMin = sMax * 0.6;
+    const far = overview && !(b.active && isOpen('shop'));   // with two, the shop needs one half and the other one goes on playing
+    cam.far = calmMotion.matches ? +far : clamp(cam.far + (far ? dt : -dt) / 0.7, 0, 1);
+    cam.near = sMin * 0.9;
     const quick = cam.ready ? 1 - Math.exp(-dt * 7) : 1;
     const slow = cam.ready ? 1 - Math.exp(-dt * 3.5) : 1;
     let mx = a.x, my = a.y, want = sMax;
@@ -764,7 +770,8 @@
       my = (a.y + b.y) / 2;
       const fit = Math.min(vw * 0.55 / Math.max(dx, 1), vh * 0.55 / Math.max(dy, 1));
       const shopping = isOpen('shop');   // always split then: one half for the shop, one to keep playing
-      if (cam.split) {
+      if (far) cam.split = false;
+      else if (cam.split) {
         // Merge at once when both fit again. The 4 % gap prevents flickering at the limit.
         if (!shopping && fit > sMin * 1.04) cam.split = false;
       } else if (shopping || fit < sMin) {
@@ -791,20 +798,32 @@
     cam.ready = true;
   }
 
+  /* What the camera shows on the way to the overview: x, y and s without it become [x, y, s] with it.
+     off = how far the middle of a half is from the middle of the window, in pixels. */
+  function zoomedOut(x, y, s, off = 0) {
+    if (!cam.far) return [x, y, s];
+    const top = 54 * dpr, bottom = (touch ? 40 : 70) * dpr, high = H - peak, free = vh - top - bottom;   // for names above, buttons below
+    const least = Math.min(s, vw / W, free / high), part = ease(cam.far), now = s * (least / s) ** part;
+    const ground = vh - bottom - (free - high * least) / 2;   // where the ground starts in the window
+    const farX = W / 2 + off / least, farY = H - (ground - vh / 2) / least;
+    const stay = least === s ? 1 - part : (1 / now - 1 / least) / (1 / s - 1 / least);   // like this everything moves in a straight line
+    return [farX + (x - farX) * stay, farY + (y - farY) * stay, now];
+  }
+
   /* ---------- Drawing ---------- */
 
   function render() {
     const s = cam.s;
     if (cam.k <= 0) {
-      drawShaken(cam.x, cam.y, 0, vw, s);
+      drawShaken(0, vw, ...zoomedOut(cam.x, cam.y, s));
       drawFinale();
       return;
     }
     const k = ease(cam.k), half = Math.round(vw / 2);
     for (let side = 0; side < 2; side++) {
       const who = side === 0 ? cam.left : 1 - cam.left, own = cam.own[who];
-      const jointX = cam.x + (side ? 1 : -1) * vw / 4 / s, width = side ? vw - half : half;
-      drawShaken(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), side * half, width, s);
+      const off = (side ? 1 : -1) * vw / 4, jointX = cam.x + off / s, width = side ? vw - half : half;
+      drawShaken(side * half, width, ...zoomedOut(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), s, off));
       if (cam.flash > 0) drawGlow(side * half, width, players[who].color, cam.flash);
     }
     ctx.globalAlpha = k;
@@ -816,7 +835,7 @@
 
   /* A view while an orbital strike comes down: everybody feels it, the closer the more. Where the beam
      is out of sight, the edge glows on that side. */
-  function drawShaken(cx, cy, left, width, s) {
+  function drawShaken(left, width, cx, cy, s) {
     const power = orbitalPower();
     if (!power) { drawView(cx, cy, left, width, s); return; }
     const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
@@ -865,12 +884,13 @@
     ctx.fillStyle = SKY;
     ctx.fillRect(left, 0, width, vh);
 
+    const plain = clamp((cam.near - s) / (cam.near * 0.35), 0, 1);   // 0 = up close, 1 = from far away: no details, but marks that can still be seen
     const x0 = Math.max(0, Math.floor((left - ox) / s)), x1 = Math.min(W - 1, Math.floor((left + width - ox) / s));
     const y0 = Math.max(0, Math.floor(-oy / s)), y1 = Math.min(H - 1, Math.floor((vh - oy) / s));
     const gap = Math.max(1, Math.round(s * 0.04));
     const lip = Math.max(1, Math.round(s * 0.12));
 
-    for (let y = y0; y <= y1; y++) {
+    if (plain < 1) for (let y = y0; y <= y1; y++) {
       const py = Y(y), ph = Y(y + 1) - py;
       // What is behind the blocks first: neighbours of the same colour share one rectangle
       let color = null, from = 0;
@@ -898,6 +918,13 @@
       }
     }
 
+    if (plain > 0) {
+      ctx.globalAlpha = plain;
+      ctx.imageSmoothingEnabled = s < 1;   // a large mountain has more blocks than there are pixels
+      ctx.drawImage(mapLayer, ox, oy + MAP_TOP * s, W * s, (H - MAP_TOP) * s);
+      ctx.globalAlpha = 1;
+    }
+
     const gy = Y(H);
     if (gy < vh) {
       ctx.fillStyle = GROUND;
@@ -906,6 +933,16 @@
       ctx.fillRect(left, gy, width, lip);
     }
 
+    if (plain < 1) drawNear(ox, oy, s, (x, y) => x > x0 - 2 && x < x1 + 3 && y > -oy / s - 2 && y < (vh - oy) / s + 2);
+    if (plain > 0) drawFarThings(ox, oy, s, plain);
+    for (const p of people) if (p.active && p.firing) drawBeam(p, ox, oy, s);
+    drawOrbital(ctx, x => ox + x * s, y => oy + y * s, s);
+    if (plain < 1) drawFigures(ox, oy, s);
+    if (plain > 0) drawFarPlayers(ox, oy, s, plain);
+    ctx.restore();
+  }
+  // Shop, teams, drones and rubble. seen tells whether a point is in the picture.
+  function drawNear(ox, oy, s, seen) {
     drawShop(ox, oy, s);
 
     for (const a of people) for (const b of people) {
@@ -920,7 +957,6 @@
       ctx.setLineDash([]);
     }
 
-    const seen = (x, y) => x > x0 - 2 && x < x1 + 3 && y > (-oy / s) - 2 && y < (vh - oy) / s + 2;
     const seekers = seekersOf(S.droneSense, drones.length);   // the same ones as in server/sim.js
     drones.forEach((d, i) => { if (seen(d.x, d.y) || (d.fire > 0 && seen(d.tx, d.ty))) drawDrone(d, i < seekers, ox, oy, s); });
     for (const b of bits) {
@@ -929,8 +965,9 @@
       ctx.fillStyle = b.color;
       ctx.fillRect(ox + b.x * s - z / 2, oy + b.y * s - z / 2, z, z);
     }
-    for (const p of people) if (p.active && p.firing) drawBeam(p, ox, oy, s);
-    drawOrbital(ctx, x => ox + x * s, y => oy + y * s, s);
+  }
+  // Players, and the money that rises from the blocks
+  function drawFigures(ox, oy, s) {
     // Our own players last, so that nobody standing in the same place covers them
     for (const p of people) if (p.active && !players.includes(p)) drawPlayer(p, ox, oy, s);
     for (const p of players) if (p.active) drawPlayer(p, ox, oy, s);
@@ -948,7 +985,27 @@
       ctx.fillText(f.text, ox + f.x * s, oy + f.y * s);
     }
     ctx.globalAlpha = 1;
-    ctx.restore();
+  }
+  // From far away: marks of the same size on every mountain
+  function drawFarThings(ox, oy, s, alpha) {
+    const x = ox + C.shopX * s, ground = oy + H * s, k = Math.max(s, 2 * dpr), z = Math.max(0.8 * s, 3 * dpr);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = INK;
+    ctx.fillRect(x - 2 * k, ground - 2.5 * k, 4 * k, 2.5 * k);
+    ctx.fillRect(x - 3 * k, ground - 3.5 * k, 6 * k, 1.2 * k);
+    ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.round(15 * dpr)}px ${FONT}`;
+    ctx.fillText('Shop', Math.max(x, 22 * dpr), ground + 18 * dpr);   // below, where no player covers it, and not cut off on a large map
+    for (const d of drones) ctx.fillRect(ox + d.x * s - z / 2, oy + d.y * s - z / 2, z, z);
+    ctx.globalAlpha = 1;
+  }
+  function drawFarPlayers(ox, oy, s, alpha) {
+    // Our own on top
+    const crowd = [...people.filter(p => !players.includes(p)), ...players].filter(p => p.active), at = p => [ox + p.x * s, oy + (p.y + HH) * s];
+    ctx.globalAlpha = alpha;
+    for (const p of crowd) markPlayer(ctx, ...at(p), s, p.color);
+    if (crowd.length > 1) labelPlayers(ctx, crowd.map(p => ({ p, x: at(p)[0], foot: at(p)[1] })), s, vw);
+    ctx.globalAlpha = 1;
   }
 
   function drawOre(kind, px, py, w, h) {
@@ -1094,7 +1151,7 @@
     const line = (x1, y1, x2, y2, width, tone, alpha) => {
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = tone;
-      ctx.lineWidth = width * s;
+      ctx.lineWidth = Math.max(width * s, width * 4 * dpr);   // still visible from far away
       ctx.beginPath();
       ctx.moveTo(ox + x1 * s, oy + y1 * s);
       ctx.lineTo(ox + x2 * s, oy + y2 * s);
@@ -1157,14 +1214,13 @@
 
   /* ---------- Maps ---------- */
 
-  const map = $('map'), mapCtx = map.getContext('2d');
   const MAP_TOP = 5;
+  // The whole mountain, one pixel per block: for the overview and for aiming
   const mapLayer = document.createElement('canvas');
   const mapLayerCtx = mapLayer.getContext('2d');
 
-  const GONE = '#dbe4ea';
   function paintBlock(g, i, gone) {
-    g.fillStyle = gone ? GONE : ore[i] ? oreOf(i).color : paletteOf(i).fill[1];
+    g.fillStyle = gone ? GHOST : ore[i] ? oreOf(i).color : paletteOf(i).fill[1];
     g.fillRect(i % W, (i / W | 0) - MAP_TOP, 1, 1);
   }
   const paintMap = i => paintBlock(mapLayerCtx, i, !block[i]);
@@ -1175,7 +1231,7 @@
   };
   function paintAll(g, isGone) {
     const image = g.createImageData(W, H - MAP_TOP), pixels = new Uint32Array(image.data.buffer), skip = MAP_TOP * W;
-    const rock = PALETTE.map(p => pixel(p.fill[1])), ores = ORES.map(o => pixel(o.color)), white = pixel(SNOW.fill[1]), gone = pixel(GONE);
+    const rock = PALETTE.map(p => pixel(p.fill[1])), ores = ORES.map(o => pixel(o.color)), white = pixel(SNOW.fill[1]), gone = pixel(GHOST);
     for (let i = skip; i < W * H; i++) {
       if (origin[i]) pixels[i - skip] = isGone(i) ? gone : ore[i] ? ores[ore[i] - 1] : snow[i] ? white : rock[origin[i] - 1];
     }
@@ -1184,34 +1240,11 @@
   const paintWholeMap = () => paintAll(mapLayerCtx, i => !block[i]);
   // Everything whose size depends on the mountain
   function sizeMaps() {
-    for (const c of [map, mapLayer, replayLayer]) { c.width = W; c.height = H - MAP_TOP; }
+    for (const c of [mapLayer, replayLayer]) { c.width = W; c.height = H - MAP_TOP; }
     mapRows = H - MAP_TOP + 6;
-    Object.assign(mapView, { zoom: 1, x: W / 2, y: mapRows / 2 });
     Object.assign(aim, { x: C.mountainLeft + (C.mountainPeakX - C.mountainLeft) * MOUNTAIN.scale, y: H * 0.6, angle: 0 });
     paintWholeMap();
   }
-  function drawMap() {
-    mapCtx.clearRect(0, 0, W, H);
-    mapCtx.drawImage(mapLayer, 0, 0);
-    mapCtx.fillStyle = INK;
-    const shop = W / 52, z = W / 80;   // marker sizes, independent of the mountain size
-    mapCtx.fillRect(C.shopX - shop / 2, H - MAP_TOP - shop * 0.75, shop, shop * 0.75);
-    for (const d of drones) mapCtx.fillRect(d.x - z / 5, d.y - MAP_TOP - z / 5, z / 2.5, z / 2.5);
-    // Our own on top
-    for (const p of [...people.filter(q => !players.includes(q)), ...players]) {
-      if (!p.active) continue;
-      const w = W / 50, h = w * 1.2, x = clamp(p.x - w / 2, 0, W - w), y = p.y + HH - MAP_TOP - h;
-      mapCtx.fillStyle = INK;
-      mapCtx.fillRect(x - w * 0.14, y - w * 0.14, w * 1.28, h + w * 0.28);
-      mapCtx.fillStyle = p.color;
-      mapCtx.fillRect(x, y, w, h);
-    }
-    drawOrbital(mapCtx, x => x, y => y - MAP_TOP, 1);
-  }
-
-  // The same map in full size. mapView = zoom (1 = whole mountain) and centre in map pixels.
-  const bigMap = $('bigMap'), bigCtx = bigMap.getContext('2d');
-
   function fitCanvas(c) {
     const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
@@ -1226,84 +1259,7 @@
     g.fillRect(0, oy + (H - MAP_TOP) * s, g.canvas.width, 6 * s);
   }
   let mapRows = 1;         // including some ground
-  const mapView = { zoom: 1, x: 0, y: 0 };
 
-  function mapScale() {
-    const [w, h] = fitCanvas(bigMap);
-    let fit = Math.min(w / W, h / mapRows);
-    if (fit >= 2) fit = Math.floor(fit);
-    const most = Math.max(1, C.mapMaxBlock * dpr / fit);
-    mapView.zoom = clamp(mapView.zoom, 1, most);
-    return { w, h, s: fit * mapView.zoom, most };
-  }
-  function clampMapView({ w, h, s }) {
-    const limit = (v, size, seen) => seen >= size ? size / 2 : clamp(v, seen / 2, size - seen / 2);
-    mapView.x = limit(mapView.x, W, w / s);
-    mapView.y = limit(mapView.y, mapRows, h / s);
-  }
-  // Zooms around a point of the canvas, so that the block under it stays there
-  function zoomMap(factor, px = bigMap.width / 2, py = bigMap.height / 2) {
-    const a = mapScale(), dx = px - a.w / 2, dy = py - a.h / 2;
-    mapView.zoom *= factor;
-    const b = mapScale();
-    mapView.x += dx / a.s - dx / b.s;
-    mapView.y += dy / a.s - dy / b.s;
-    clampMapView(b);
-  }
-
-  bigMap.addEventListener('wheel', e => {
-    e.preventDefault();
-    const delta = e.deltaY * (e.deltaMode ? 33 : 1);
-    zoomMap(Math.exp(-clamp(delta, -300, 300) * 0.002), e.offsetX * dpr, e.offsetY * dpr);
-  }, { passive: false });
-  // Dragging moves the map, two fingers also zoom it
-  const grips = new Map();   // pointer -> where it is
-  function gripsAt() {
-    const all = [...grips.values()], x = all.reduce((a, p) => a + p.x, 0) / all.length, y = all.reduce((a, p) => a + p.y, 0) / all.length;
-    return { x, y, wide: all.length > 1 ? Math.max(20, Math.hypot(all[0].x - all[1].x, all[0].y - all[1].y)) : 0 };
-  }
-  bigMap.addEventListener('pointerdown', e => {
-    bigMap.setPointerCapture(e.pointerId);
-    if (grips.size < 2) grips.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-  });
-  bigMap.addEventListener('pointermove', e => {
-    if (!grips.has(e.pointerId)) return;
-    const from = gripsAt();
-    grips.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
-    const to = gripsAt(), { s } = mapScale();
-    mapView.x -= (to.x - from.x) * dpr / s;
-    mapView.y -= (to.y - from.y) * dpr / s;
-    if (to.wide) zoomMap(to.wide / from.wide, to.x * dpr, to.y * dpr);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) bigMap.addEventListener(type, e => grips.delete(e.pointerId));
-  for (const [id, factor] of [['zoomIn', 1.6], ['zoomOut', 1 / 1.6], ['zoomAll', 0]]) {
-    onClick($(id), () => zoomMap(factor));
-  }
-
-  function drawBigMap() {
-    const scale = mapScale(), { w, h, s, most } = scale, g = bigCtx;
-    clampMapView(scale);
-    const ox = Math.round(w / 2 - mapView.x * s), oy = Math.round(h / 2 - mapView.y * s);
-    bigMap.classList.toggle('zoomed', mapView.zoom > 1);
-    $('zoomOut').disabled = $('zoomAll').disabled = mapView.zoom <= 1;
-    $('zoomIn').disabled = mapView.zoom >= most;
-
-    drawMountain(g, mapLayer, ox, oy, s);
-
-    const X = x => ox + x * s, Y = y => oy + (y - MAP_TOP) * s;
-    g.fillStyle = INK;
-    g.fillRect(X(C.shopX - 2), Y(H - 2.5), 4 * s, 2.5 * s);
-    g.fillRect(X(C.shopX - 3), Y(H - 3.5), 6 * s, 1.2 * s);
-    g.textAlign = 'center';
-    g.font = `600 ${Math.round(15 * dpr)}px ${FONT}`;
-    g.fillText('Shop', Math.max(X(C.shopX), Math.min(ox, 0) + 18 * dpr), Y(H - 3.5) - 7 * dpr);   // not cut off on a large map
-    const z = Math.max(0.8 * s, 3 * dpr);
-    for (const d of drones) g.fillRect(X(d.x) - z / 2, Y(d.y) - z / 2, z, z);
-    const crowd = people.filter(p => p.active);
-    for (const p of crowd) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
-    if (crowd.length > 1) labelPlayers(g, crowd.map(p => ({ p, x: X(p.x), foot: Y(p.y + HH) })), s, w);
-    drawOrbital(g, X, Y, s);
-  }
   const markWidth = s => Math.max(PW * s, 9 * dpr);
   function markPlayer(g, x, foot, s, color) {
     const w = markWidth(s), h = w * 1.25;
@@ -1346,7 +1302,7 @@
     g.textBaseline = 'alphabetic';
   }
   function buildLayerLegend() {
-    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ...ORES.map(o => [o.name, o.color]), ['Abgetragen', GONE]];
+    const entries = [...LAYERS.map(l => [l.name, rgb(l.color, 1)]), ...ORES.map(o => [o.name, o.color]), ['Abgetragen', GHOST]];
     for (const [name, color] of entries) {
       $('layers').append(el('li', {}, spot(color), name));
     }
@@ -1899,7 +1855,7 @@
   let buyer = players[0];   // is shopping right now (for both), the shop covers this player's half
 
   // At most one window is open. The game goes on behind all of them.
-  const WINDOWS = { shop: 'shopButton', mapScreen: 'mapButton', incomeScreen: 'incomeButton', menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
+  const WINDOWS = { shop: 'shopButton', incomeScreen: 'incomeButton', menu: 'menuButton', replay: null, notes: 'notesButton', notesScreen: null, orbital: 'orbitalButton', newGame: null, editor: null };
   const isOpen = id => !$(id).hidden;
 
   function showWindow(id) {
@@ -1953,20 +1909,31 @@
     });
   }
   for (const b of document.querySelectorAll('.close')) b.addEventListener('click', () => showWindow(null));
-  $('mountain').addEventListener('click', e => { if (e.target === $('map') || (touch && !e.target.closest('button'))) toggleWindow('mapScreen'); });
+  function showOverview(on) {
+    overview = on;
+    $('mapButton').setAttribute('aria-pressed', String(on));
+    $('legend').hidden = !on;
+    if (on) showWindow(null);   // it would cover the mountain
+    updatePanel();
+  }
+  onClick($('mapButton'), () => showOverview(!overview));
   $('view').addEventListener('pointerdown', () => showWindow(null));
 
   addEventListener('keydown', e => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || typing()) return;
     // Esc closes whatever is open, otherwise it opens the menu
-    if (e.code === 'Escape') showWindow(Object.keys(WINDOWS).some(isOpen) ? null : 'menu');
+    if (e.code === 'Escape') {
+      if (Object.keys(WINDOWS).some(isOpen)) showWindow(null);
+      else if (overview) showOverview(false);
+      else showWindow('menu');
+    }
     if (isOpen('menu') || isOpen('newGame')) return;
     if (e.code === 'KeyB') toggleWindow('editor');
     if (isOpen('editor')) return;
     if (e.code === 'Digit1' || e.code === 'Numpad1') toggleWindow('orbital');
     if (e.code === 'KeyE') toggleShop(players[0]);
     if (e.code === 'BracketRight' || e.code === 'NumpadAdd') toggleShop(players[1]);   // the + key on German keyboards
-    if (e.code === 'KeyM') toggleWindow('mapScreen');
+    if (e.code === 'KeyM') showOverview(!overview);
     if (e.code === 'KeyG') toggleWindow('incomeScreen');
     if (e.code === 'KeyT') {
       e.preventDefault();   // otherwise the t ends up in the message
@@ -2338,9 +2305,7 @@
     const p = players.filter(q => q.active).sort((a, b) => shopDistance(a) - shopDistance(b))[0] || players[0];
     $('shopWay').hidden = near;
     setText($('shopWay'), wayToShop(p));
-    setText($('mapTitle'), $('progress').textContent);
     setText($('mapCount'), `${whole(minedBlocks)} von ${whole(totalBlocks)} Blöcken`);
-    drawMap();
   }
 
   function updateMenu() {
@@ -2396,7 +2361,6 @@
     updateCamera(dt);
     if (isOpen('shop')) placeShop();
     render();
-    if (isOpen('mapScreen')) drawBigMap();
     if (isOpen('replay')) updateReplay(dt);
     uiTime += dt;
     if (uiTime > 0.3) updatePanel();
@@ -2425,8 +2389,9 @@
 
   // For the console: a look at what this browser knows. Changing anything here changes nothing on the server.
   window.GAME = {
-    people, drones, level, stats: S, cam, mapView, aim, send, replay: requestReplay, finale: startFinale,
+    people, drones, level, stats: S, cam, aim, send, replay: requestReplay, finale: startFinale,
     get touch() { return touch; },
+    get overview() { return overview; },
     get block() { return block; },
     get hurt() { return hurt; },
     get orbital() { return orbital; },

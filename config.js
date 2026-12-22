@@ -68,7 +68,6 @@ const CONFIG = {
   splitFlash: 1.1,        // seconds the glow in the player colour lasts
 
   // Map
-  mapMaxBlock: 24,        // closest zoom: pixels per block
 
   // Income chart
   historyStep: 5,         // seconds per bar. The recent ones move on five times in that time

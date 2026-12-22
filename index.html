@@ -28,10 +28,13 @@
     </div>
 
     <div id="mountain" class="hud">
-      <canvas id="map" aria-label="Übersicht über den Berg"></canvas>
       <div class="row">
         <div id="progress">0,00 % abgetragen</div>
-        <button id="mapButton" type="button" aria-label="Große Karte" aria-expanded="false" aria-controls="mapScreen"><kbd>M</kbd></button>
+        <button id="mapButton" type="button" aria-label="Ganzer Berg" aria-pressed="false"><span class="tapOnly">Ganzer Berg</span><kbd>M</kbd></button>
+      </div>
+      <div id="legend" hidden>
+        <span id="mapCount"></span>
+        <ul id="layers"></ul>
       </div>
       <p id="intro">Lauft gegen einen Block, um ihn abzubauen. Runter gräbt, hoch springt und klettert. Upgrades gibt es im Shop am Start.</p>
     </div>
@@ -99,21 +102,6 @@
       </header>
       <p id="notesEmpty" hidden>Noch keine Notizen. Mit N schreibt ihr die erste.</p>
       <ul id="noteList"></ul>
-    </section>
-
-    <section id="mapScreen" class="screen" aria-label="Karte" hidden>
-      <header>
-        <h1 id="mapTitle"></h1>
-        <span id="mapCount"></span>
-        <div id="zoom" role="group" aria-label="Zoom">
-          <button id="zoomOut" type="button" aria-label="Herauszoomen">−</button>
-          <button id="zoomIn" type="button" aria-label="Hineinzoomen">+</button>
-          <button id="zoomAll" type="button">Ganzer Berg</button>
-        </div>
-        <button class="close" type="button">Schließen <kbd>M</kbd></button>
-      </header>
-      <div class="fill"><canvas id="bigMap" aria-label="Karte des ganzen Berges. Mausrad oder zwei Finger zoomen, Ziehen verschiebt."></canvas></div>
-      <ul id="layers"></ul>
     </section>
 
     <section id="incomeScreen" class="screen" aria-label="Einnahmen" hidden>
@@ -236,7 +224,7 @@
         <ul id="tapHelp" class="tapOnly">
           <li><b>Linker Daumen</b> Ziehen bewegt euch und baut ab. Nach unten gräbt, nach oben springt, klettert und fliegt mit dem Jetpack.</li>
           <li><b>Rechter Daumen</b> Hier liegt der Laserbohrer, sobald ihr ihn habt. Halten brennt, der Stick zielt.</li>
-          <li><b>Karte</b> Tippt auf den kleinen Berg. Zwei Finger zoomen.</li>
+          <li><b>Ganzer Berg</b> Der Knopf oben links zeigt alles auf einmal. Ihr spielt dabei weiter.</li>
         </ul>
         <table class="keyOnly">
           <thead><tr><td></td><th scope="col"><i id="colorOne" class="person"></i><span id="nameOne"></span></th><th scope="col"><i id="colorTwo" class="person"></i><span id="nameTwo"></span></th></tr></thead>
@@ -247,7 +235,7 @@
             <tr><th scope="row">Shop</th><td>E</td><td>+ oder Num +</td></tr>
             <tr><th scope="row">Im Skilltree wählen</th><td>W A S D</td><td>↑ ← ↓ →</td></tr>
             <tr><th scope="row">Im Skilltree kaufen</th><td>Leertaste</td><td>Enter oder Num 0</td></tr>
-            <tr><th scope="row">Karte</th><td colspan="2">M, Mausrad zoomt</td></tr>
+            <tr><th scope="row">Ganzer Berg</th><td colspan="2">M</td></tr>
             <tr><th scope="row">Einnahmen</th><td colspan="2">G</td></tr>
             <tr><th scope="row">Balancing-Editor</th><td colspan="2">B</td></tr>
             <tr><th scope="row">Chat</th><td colspan="2">T</td></tr>
