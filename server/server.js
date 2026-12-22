@@ -237,7 +237,7 @@ function leave(slot) {
 /* ---------- New game: everybody votes for a map ----------
 
    Anybody can open the vote, then all browsers show it. Once everybody has voted, or somebody does
-   not want to wait any longer, the countdown runs. Votes may still change until it ends. */
+   not want to wait any longer, the countdown runs. Votes may still change until it ends, then it starts again. */
 
 let vote = null;   // { votes: map id or null for each slot, end: when the countdown ends, 0 = not running }, null = no vote
 let voteTimer = 0;
@@ -424,6 +424,11 @@ const HANDLERS = {
     const slot = slotOf(me, p);
     if (!vote || slot === undefined || vote.votes[slot] === map || !MAPS.some(m => m.id === map)) return;
     vote.votes[slot] = map;
+    if (vote.end) {   // everybody gets the full time again to react to it
+      clearTimeout(voteTimer);
+      vote.end = 0;
+      startCountdown();
+    }
     checkVote();
   },
   voteStart() { if (vote && !vote.end) { startCountdown(); sendVote(); } },

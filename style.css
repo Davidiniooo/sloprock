@@ -383,6 +383,9 @@ button:disabled { opacity: .45; cursor: default; }
 #lobby small { grid-column: 2 / -1; color: var(--muted); font-size: 14px; }
 #mapChoice .votes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 26px; margin-top: 8px; color: var(--ink); }
 #mapChoice .votes .figure { width: 18px; margin: 0; }
+/* The countdown, big in the middle. One can still click the maps through it. */
+#voteCount { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: clamp(110px, 20vh, 170px); aspect-ratio: 1; border-radius: 50%; background: var(--ink); color: #fff; font-size: clamp(64px, 12vh, 104px); font-weight: 600; line-height: 1; transform: translate(-50%, -50%); pointer-events: none; }
+#voteCount[hidden] { display: none; }
 #voteState { margin-left: auto; font-size: 19px; }
 #voteState.soon { font-weight: 600; }
 #voteState + #voteStart { margin-left: 0; }

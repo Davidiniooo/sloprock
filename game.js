@@ -1044,7 +1044,7 @@
     // Our own on top
     for (const p of [...people.filter(q => !players.includes(q)), ...players]) {
       if (!p.active) continue;
-      const w = W / 34, h = w * 1.2, x = clamp(p.x - w / 2, 0, W - w), y = p.y + HH - MAP_TOP - h;
+      const w = W / 50, h = w * 1.2, x = clamp(p.x - w / 2, 0, W - w), y = p.y + HH - MAP_TOP - h;
       mapCtx.fillStyle = INK;
       mapCtx.fillRect(x - w * 0.14, y - w * 0.14, w * 1.28, h + w * 0.28);
       mapCtx.fillStyle = p.color;
@@ -1153,12 +1153,12 @@
   }
   // Names on a plate in the colour of the player. Where they would cover each other, they are stacked.
   function labelPlayers(g, marks, s, width) {
-    const h = 22 * dpr, gap = 3 * dpr, placed = [];
-    g.font = `600 ${Math.round(15 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    const h = 17 * dpr, gap = 2 * dpr, placed = [];
+    g.font = `600 ${Math.round(12 * dpr)}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const { p, x, foot } of marks.sort((a, b) => b.foot - a.foot)) {
-      const text = names[p.slot] || String(p.slot + 1), w = Math.max(h, g.measureText(text).width + 14 * dpr);
+      const text = names[p.slot] || String(p.slot + 1), w = Math.max(h, g.measureText(text).width + 10 * dpr);
       const left = clamp(x - w / 2, gap, Math.max(gap, width - w - gap));
       let top = foot - markWidth(s) * 1.25 - h - 5 * dpr;
       for (let hit; (hit = placed.find(o => left < o.left + o.w + gap && o.left < left + w + gap && top < o.top + h + gap && o.top < top + h + gap));) top = hit.top - h - gap - 0.01;
@@ -1491,7 +1491,13 @@
     const tie = most > 0 && counts.filter(n => n === most).length > 1;
     const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? 'Klickt auf eine Karte, um abzustimmen.'
       : `Noch ${missing.length} ${missing.length === 1 ? 'Stimme fehlt' : 'Stimmen fehlen'}.`;
-    setText($('voteState'), vote.end === null ? waiting : `Es geht los in ${Math.max(1, Math.ceil((vote.end - performance.now()) / 1000))}${tie ? '. Gleichstand, das Los entscheidet' : ''}`);
+    const count = $('voteCount'), seconds = vote.end === null ? '' : String(Math.max(1, Math.ceil((vote.end - performance.now()) / 1000)));
+    count.hidden = !seconds;
+    if (count.textContent !== seconds) {
+      count.textContent = seconds;
+      if (seconds && !calmMotion.matches) count.animate([{ transform: 'translate(-50%, -50%) scale(1.18)' }, { transform: 'translate(-50%, -50%)' }], { duration: 350, easing: 'ease-out' });
+    }
+    setText($('voteState'), vote.end === null ? waiting : `Es geht los in ${seconds}${tie ? '. Gleichstand, das Los entscheidet' : ''}`);
     $('voteState').classList.toggle('soon', vote.end !== null);
     $('voteStart').hidden = vote.end !== null || !most || !missing.length;
   }

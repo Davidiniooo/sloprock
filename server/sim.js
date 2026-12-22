@@ -260,9 +260,9 @@ module.exports = function createGame(saved) {
     } else if (h) p.aim = [h, 0];
   }
 
-  // Players do not block each other, but should never hide each other completely.
+  // Players walk through each other. Only when both stand still they move apart a little, so that nobody is hidden.
   function keepVisible() {
-    const here = present(), min = 0.28;
+    const here = present().filter(p => p.ground && !(p.left || p.right || p.up || p.down || p.fire)), min = 0.28;
     for (let i = 0; i < here.length; i++) for (let j = i + 1; j < here.length; j++) {
       const a = here[i], b = here[j], d = b.x - a.x;
       if (Math.abs(d) >= min || Math.abs(b.y - a.y) > 0.5) continue;
