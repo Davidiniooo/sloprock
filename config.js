@@ -81,7 +81,8 @@ const CONFIG = {
   trailMax: 1500,         // at most this many, then every second one is dropped
 
   // Economy
-  luckMultiplier: 5,      // a lucky find pays this many times the normal value
+  luckMultiplier: 5,      // a lucky find pays about this many times the normal value,
+  luckSpread: 0.5,        // by chance up to this much more or less. Players are not told, decided by the user
   teamRadius: 10,         // distance within which the team bonus applies
 };
 
@@ -279,11 +280,11 @@ const UPGRADES = [
   { id: 'valueMult',  group: 'Wirtschaft', name: 'Blockwert',  info: 'Multiplikator auf den Wert jedes Blocks.',
     kind: 'add', from: 1, step: 1, show: v => '× ' + num(v, 2),  max: 10, cost: 300,  growth: 4,
     needs: ['hitDamage', 1], at: [4, 2], icon: 'M6.5 4h11L22 10 12 21 2 10zM2 10h20' },
-  { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block das Fünffache bringt.',
-    kind: 'add', from: 0, step: 0.1, show: pct,                    max: 3, cost: 4000, growth: 30,
+  { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block viel mehr bringt als sonst.',
+    kind: 'add', from: 0, step: 0.05, show: pct,                    max: 3, cost: 4000, growth: 30,
     needs: ['valueMult', 1], at: [5, 1], icon: 'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z' },
   { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach könnt ihr an jedem Ort kaufen, nicht nur am Stand.',
-    kind: 'add', from: 0, step: 1, show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
+    kind: 'add', from: 0, step: 1, show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 250000, growth: 1,
     needs: ['valueMult', 3], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
   { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Ihr und eure Drohnen baut schneller ab, solange mindestens zwei Spieler nah beieinander sind.',
     kind: 'add', from: 0.1, step: 0.3, show: v => '+ ' + pct(v),     max: 3,  cost: 500,  growth: 60,

@@ -169,7 +169,8 @@ module.exports = function createGame(saved) {
     updateFaces(x, y);
 
     const gain = baseValue(i) * S.valueMult;
-    const luck = Math.random() < S.luck ? gain * (C.luckMultiplier - 1) : 0;
+    const factor = C.luckMultiplier + (Math.random() * 2 - 1) * C.luckSpread;
+    const luck = Math.random() < S.luck ? gain * Math.max(0, factor - 1) : 0;
     book(source, gain);
     book(FROM_LUCK, luck);
     sum.gain += gain;
