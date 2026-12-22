@@ -220,15 +220,17 @@ function orbitalCells({ W, H }, x, y, angle, width) {
    saves up for something instead of buying all the time. The prices are tuned with the ideal run (model.js):
    something new about every 15 seconds for one player on the medium mountain, up to its end.
    Price of the next level = cost * growth^level, rounded to two digits (costAt).
-   needs: [id, level] = locked until that other upgrade has this level.
-   at: [column, row] in the skill tree. A line connects it to the upgrade in needs.
+   needs: [id, level] = locked until that other upgrade has this level, ['', 0] = open from the start.
+   at: [column, row] in the skill tree, below TREE. A line connects it to the upgrade in needs.
    icon: SVG path, drawn as a line in a 24 x 24 box.
-   perMap: the value grows with maps larger than the medium one, see valueOf. */
+   perMap: the value grows with maps larger than the medium one, see valueOf.
+   The skill tree editor writes into this list (server/config-file.js): one entry each, plain values. */
+const TREE = { cols: 8, rows: 7 };
 const UPGRADES = [
   // Mining
   { id: 'hitDamage',  group: 'Abbau', name: 'Schlagkraft',     info: 'Grundschaden pro Schlag, vor dem Werkzeug.',
     kind: 'add', from: 1, step: 2, show: v => num(v),            max: 10, cost: 10,  growth: 5.6,
-    at: [3, 2], icon: 'M12 2l2.5 5.7L20.5 6l-2.3 5.8L22 16.5l-6 .2L13.5 22l-3.5-4.6-5.5 2.1L6 13.8 2 9.5l6-.8z' },
+    needs: ['', 0], at: [3, 2], icon: 'M12 2l2.5 5.7L20.5 6l-2.3 5.8L22 16.5l-6 .2L13.5 22l-3.5-4.6-5.5 2.1L6 13.8 2 9.5l6-.8z' },
   { id: 'toolPower',  group: 'Abbau', name: 'Werkzeug',        info: 'Jede Stufe verdreifacht den Schaden.',
     kind: 'mul', from: 1, step: 3, show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 120, growth: 7,
     needs: ['hitDamage', 1], at: [3, 1], icon: 'M4 20L15 9M6 4.5C13 3.5 20.5 11 19.5 18' },
@@ -302,6 +304,21 @@ const KINDS = {
 };
 const upgradeValue = (u, l) => Math.min(u.limit ?? Infinity, KINDS[u.kind](u, l));
 for (const u of UPGRADES) u.value = l => upgradeValue(u, l);
+
+// The upgrade that u needs, null = none
+const neededBy = u => UPGRADES.find(o => o.id === u.needs[0]) || null;
+// Lines in the skill tree are curves with this middle point, in cells. They are straight, unless
+// another upgrade is in the way: then it would look as if the line came from that one.
+function bendOf([x0, y0], [x1, y1], others) {
+  const dx = x1 - x0, dy = y1 - y0, far = Math.hypot(dx, dy) || 1;
+  const blocked = others.some(([x, y]) => {
+    const along = ((x - x0) * dx + (y - y0) * dy) / far, aside = Math.abs((x - x0) * dy - (y - y0) * dx) / far;
+    return along > 0.3 && along < far - 0.3 && aside < 0.3;
+  });
+  const out = blocked ? 1.05 : 0;   // the curve itself goes half as far
+  return [(x0 + x1) / 2 + dy / far * out, (y0 + y1) / 2 - dx / far * out];
+}
+const isUnlocked = (u, level) => level[u.id] > 0 || !u.needs[0] || level[u.needs[0]] >= u.needs[1];
 
 // Current value of upgrade u at level l on the map being played (mountain.js)
 const valueOf = (u, l) => u.value(l) * (u.perMap ? Math.max(1, MOUNTAIN.scale) : 1);

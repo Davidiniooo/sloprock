@@ -89,7 +89,7 @@ function createModel() {
       if (to <= Math.max(level[id], missing[id] || 0)) return;
       missing[id] = to;
       const { needs } = UPGRADES.find(o => o.id === id);
-      if (needs && !level[id]) add(...needs);
+      if (needs[0] && !level[id]) add(...needs);
     };
     add(goal.id, goal.level);
     return missing;
@@ -122,42 +122,55 @@ function createModel() {
       if (key === gainsFor) return gains;
       gainsFor = key;
       gains = [];
-      const S = statsOf(level);
+      const S = statsOf(level), paying = new Set();
       for (const u of useful) {
-        if (level[u.id] >= u.max || (u.needs && level[u.needs[0]] < u.needs[1])) continue;
+        if (level[u.id] >= u.max || !isUnlocked(u, level)) continue;
         const before = S[u.id];
         let cost = 0;
         for (let n = 1; n <= 6 && level[u.id] + n <= u.max; n++) {
           cost += prices[u.id][level[u.id] + n - 1];
           S[u.id] = values[u.id][level[u.id] + n];
           const gain = work(S, left, options).income - now;
-          if (gain > now * 1e-6) gains.push({ u, n, cost, gain });
+          if (gain > now * 1e-6) { gains.push({ want: { [u.id]: level[u.id] + n }, cost, gain }); paying.add(u.id); }
         }
         S[u.id] = before;
       }
+      // Something good can be locked by something that brings nothing by itself. Then both count as one purchase.
+      for (const u of useful) {
+        if (isUnlocked(u, level)) continue;
+        for (let n = 1; n <= 6 && n <= u.max; n++) {
+          const want = missingFor({ id: u.id, level: n }, level);
+          if (Object.keys(want).every(id => id === u.id || paying.has(id) || !isUnlocked(UPGRADES.find(o => o.id === id), level))) break;
+          const gain = work(statsOf({ ...level, ...want }), left, options).income - now;
+          if (gain > now * 1e-6) gains.push({ want, cost: priceOfAll(want, level), gain });
+        }
+      }
       return gains;
     }
+    // What has to be bought first to get these levels
+    const firstOf = want => {
+      const u = UPGRADES.find(u => want[u.id] > level[u.id] && isUnlocked(u, level));
+      return { u, cost: costAt(u, level[u.id]) };
+    };
     const choose = now => {
       let best = null, score = Infinity;
-      for (const { u, cost, gain } of findGains(now)) {
+      for (const { want, cost, gain } of findGains(now)) {
         const s = Math.max(0, cost - money) / now + cost / gain;
-        if (s < score) { score = s; best = { u, cost: prices[u.id][level[u.id]], payback: cost / gain }; }
+        if (s < score) { score = s; best = { want, payback: cost / gain }; }
       }
-      return best;
+      return best && { ...firstOf(best.want), payback: best.payback };
     };
 
     // On the way to a goal something else is only worth it if one gets there earlier with it
     const chooseFor = now => {
       const all = priceOfAll(missing, level);
       let best = null, least = Math.max(0, all - money) / now * (1 - 1e-6);
-      for (const { u, n, cost, gain } of findGains(now)) {
-        const then = all - priceOf(u.id, level[u.id], Math.min(level[u.id] + n, missing[u.id] || 0));
+      for (const { want, cost, gain } of findGains(now)) {
+        const then = all - Object.entries(want).reduce((a, [id, to]) => a + priceOf(id, level[id], Math.min(to, missing[id] || 0)), 0);
         const time = Math.max(0, cost - money) / now + Math.max(0, then - Math.max(0, money - cost)) / (now + gain);
-        if (time < least) { least = time; best = { u, cost: costAt(u, level[u.id]) }; }
+        if (time < least) { least = time; best = want; }
       }
-      if (best) return best;
-      const open = UPGRADES.find(u => (missing[u.id] || 0) > level[u.id] && (level[u.id] || !u.needs || level[u.needs[0]] >= u.needs[1]));
-      return { u: open, cost: costAt(open, level[open.id]) };
+      return firstOf(best || missing);
     };
 
     while (left.some(n => n > 0) && guard++ < 20000) {
@@ -225,6 +238,6 @@ function modelFormulas() {
     ['Team-Bonus', 'Schlagtempo, Laserbohrer und Drohnentempo × (1 + Team-Bonus), ab zwei Spielern'],
     ['Preis einer Stufe', 'erster Preis × Faktor ^ Stufe, auf zwei Stellen gerundet'],
     ['Idealer Lauf', 'Spieler arbeiten dort, wo es am meisten Geld gibt. Drohnen tragen von außen nach innen ab, mit Zielsuche graben sie breite Gruben zu den wertvollen Schichten. Zusammen bleibt ihr immer nah genug für den Team-Bonus.'],
-    ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nie. Auch der pinke Strahl des Laserbohrers (Stufe 5) und der Orbitalschlag fehlen, weil sie davon abhängen, wie ihr sie einsetzt.'],
+    ['Nicht eingerechnet', 'Wege zum Shop und im Berg. Sprunghöhe, Reichweite, Jetpack und Shop überall sparen nur solche Wege, deshalb kauft der ideale Lauf sie nur, wenn sie etwas anderes freischalten. Auch der pinke Strahl des Laserbohrers (Stufe 5) und der Orbitalschlag fehlen, weil sie davon abhängen, wie ihr sie einsetzt.'],
   ];
 }

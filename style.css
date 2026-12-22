@@ -1,5 +1,5 @@
 /* Rule: everything is cool and pale. Warm colours belong to the players only.
-   Wanted exceptions: the red dot of seeker drones (game.js) and --pick in the shop. */
+   Wanted exceptions: the red dot of seeker drones (game.js) and --pick in both skill trees. */
 :root {
   color-scheme: light;
   --ice: #eef3f6;
@@ -125,7 +125,7 @@ kbd {
   grid-template: repeat(var(--rows), clamp(82px, 13vh, 116px)) / repeat(var(--cols), 1fr);
 }
 .links { position: absolute; inset: 0; width: 100%; height: 100%; transform: translateY(calc(var(--text) / -2)); }
-.links line { stroke: var(--line); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.links path { fill: none; stroke: var(--line); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .links .open { stroke: var(--muted); }
 
 .node {
@@ -450,6 +450,38 @@ button:disabled { opacity: .45; cursor: default; }
 #tuneDetail .line small { width: auto; }
 #tuneDetail .levels { max-height: 260px; padding-right: 12px; overflow: hidden auto; }
 #tuneDetail .levels td, #tuneDetail .levels th { padding-right: 20px; }
+/* Skill tree editor: every cell holds the symbol, the name, and when it can be bought for how much */
+#tuneTreeHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+#tuneTreeHead p { flex: 1 1 280px; color: var(--muted); }
+#tuneTreeHead button { flex: none; }
+#editor button:disabled { cursor: default; }
+#tuneTree { position: relative; display: grid; grid-template: repeat(var(--rows), 88px) / repeat(var(--cols), minmax(92px, 1fr)); min-width: calc(var(--cols) * 92px); }
+.ways { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #b3c2cd; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ways .on { stroke: var(--ink); }
+.ways.over { z-index: 2; pointer-events: none; }
+#editor .step { position: relative; display: grid; justify-items: center; align-content: start; justify-self: center; padding: 6px 0 0; background: none; color: var(--muted); font-size: 13px; line-height: 16px; white-space: nowrap; cursor: grab; touch-action: pan-x pan-y; }
+#editor .step.picked { background: none; touch-action: none; }
+#editor .step:not(:disabled):hover { background: none; }
+.step > svg { width: 36px; height: 36px; padding: 6px; border-radius: 7px; background: var(--line); fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.step:hover > svg { background: #bccbd5; }
+.step.changed > svg { box-shadow: 0 0 0 2px var(--ink); }
+.step.picked > svg { box-shadow: 0 0 0 3px var(--pick); }
+.step b { margin-top: 3px; padding: 0 3px; background: var(--ice); color: var(--ink); font-weight: 400; }
+.step.changed b { font-weight: 600; }
+.step .facts { padding: 0 3px; background: var(--ice); font-size: 12px; }
+.step small { position: absolute; top: 0; left: calc(50% + 12px); padding: 0 4px; border-radius: 3px; background: var(--ice); font-size: 11px; line-height: 14px; }
+.step .dot { position: absolute; top: 31px; left: calc(50% + 11px); width: 14px; height: 14px; border: 3px solid var(--ice); border-radius: 50%; background: var(--ink); cursor: crosshair; opacity: 0; }
+.step .dot::after { content: ""; position: absolute; inset: -8px; }
+.step:is(:hover, .picked) .dot { opacity: 1; }
+#editor .step.dragged { z-index: 3; cursor: grabbing; opacity: .85; }
+#tuneTree .target { border-radius: 6px; background: rgba(82, 103, 122, .18); }
+#tuneStep { position: sticky; bottom: 0; left: 0; z-index: 2; display: grid; gap: 6px; margin-top: 6px; padding: 9px 12px; border-radius: 6px; background: var(--sky); }
+#tuneStep > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+#tuneStep b { font-size: 16px; font-weight: 600; }
+#tuneStep label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+#tuneStep .scroll { overflow-x: auto; scrollbar-width: thin; }
+#tuneStep th { position: sticky; left: 0; background: var(--sky); color: var(--muted); }
+#editor #tuneStep :is(th, td) { padding: 0 16px 0 0; }
 #editor dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; }
 #tunePage dl { gap: 10px 20px; max-width: 100ch; font-size: 15px; }
 #editor dt { color: var(--muted); }

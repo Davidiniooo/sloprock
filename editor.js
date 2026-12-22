@@ -9,11 +9,11 @@
 function createEditor({ send, copy, players }) {
   const $ = id => document.getElementById(id);
   const KEY = 'sloprock-editor';
-  const TABS = [['upgrades', 'Upgrades'], ['rock', 'Gestein und Erz'], ['world', 'Berg'], ['weapons', 'Laser und Orbital'], ['play', 'Spieler und Drohnen'], ['display', 'Anzeige'], ['help', 'Formeln']];
+  const TABS = [['tree', 'Skilltree'], ['upgrades', 'Upgrades'], ['rock', 'Gestein und Erz'], ['world', 'Berg'], ['weapons', 'Laser und Orbital'], ['play', 'Spieler und Drohnen'], ['display', 'Anzeige'], ['help', 'Formeln']];
 
   // Survives the reload after a change, also after one by somebody else
   const kept = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } })();
-  const state = { draft: {}, tab: 'upgrades', upgrade: 'hitDamage', players: Math.min(8, Math.max(1, players())), pace: 80, map: null, open: false, sent: false, ...kept };
+  const state = { draft: {}, tab: 'tree', upgrade: 'hitDamage', players: Math.min(8, Math.max(1, players())), pace: 80, map: null, open: false, sent: false, ...kept };
   const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* works without */ } };
 
   const live = f => TUNING.read(f);               // the page runs with the values that apply now
@@ -50,9 +50,9 @@ function createEditor({ send, copy, players }) {
   let outputs = [];        // of the shown tab: functions that show the results
   let current = null;      // field that has the focus
 
-  function set(path, v) {
-    const f = TUNING.fields.get(path);
-    if (v === live(f)) delete state.draft[path]; else state.draft[path] = v;
+  const set = (path, v) => setAll({ [path]: v });
+  function setAll(values) {
+    for (const [path, v] of Object.entries(values)) if (v === live(TUNING.fields.get(path))) delete state.draft[path]; else state.draft[path] = v;
     keep();
     refresh();
     calculateSoon();
@@ -67,7 +67,7 @@ function createEditor({ send, copy, players }) {
     let input;
     if (f.type === 'choice') {
       input = el('select', {}, ...f.choices.map(([id, name]) => el('option', { value: id }, name)));
-      input.addEventListener('change', () => set(path, input.value));
+      input.addEventListener('change', () => (props.set || set)(path, input.value));
     } else if (f.type === 'color' || f.type === 'rgb') {
       input = el('input', { type: 'color' });
       input.addEventListener('input', () => set(path, input.value));
@@ -137,6 +137,7 @@ function createEditor({ send, copy, players }) {
     const f = current;
     $('tuneReset').hidden = !f || get(f.path) === f.standard;
     $('tuneHelp').classList.toggle('bad', !!problem);
+    if (!f && state.tab === 'tree') { setText($('tuneHelp'), 'Unter jedem Namen: wann ihr es frühestens kaufen könnt und der erste Preis. „ab 5“ heißt: Erst muss das Upgrade davor auf Stufe 5 sein.'); return; }
     if (!f) { setText($('tuneHelp'), 'Klickt einen Wert an, dann steht hier, was er bewirkt. Pfeil hoch und runter ändern ihn schrittweise.'); return; }
     setText($('tuneHelp'), problem || [f.label, f.info, `Standard: ${f.type === 'choice' ? f.choices.find(([id]) => id === f.standard)[1] : plain(f.standard)}`].filter(Boolean).join(' · '));
   }
@@ -215,7 +216,189 @@ function createEditor({ send, copy, players }) {
     return e;
   }
 
+  /* ---------- Skill tree: order, prices and when what is unlocked ---------- */
+
+  const treeValue = (id, key) => get(`UPGRADES.${id}.${key}`);
+  const placeOf = id => [treeValue(id, 'at.0'), treeValue(id, 'at.1')];
+  const parentOf = id => treeValue(id, 'needs.0');
+  // The upgrades that have to be bought before this one, nearest first
+  function before(id) {
+    const way = [];
+    for (let o = parentOf(id); o && !way.includes(o); o = parentOf(o)) way.push(o);
+    return way;
+  }
+  // On a cell that is taken, the two change places
+  function moveTo(id, x, y) {
+    const [oldX, oldY] = placeOf(id), there = UPGRADES.find(u => u.id !== id && placeOf(u.id).join() === `${x},${y}`);
+    if (x < 0 || y < 0 || x >= TREE.cols || y >= TREE.rows || (x === oldX && y === oldY)) return;
+    setAll({ [`UPGRADES.${id}.at.0`]: x, [`UPGRADES.${id}.at.1`]: y, ...(there && { [`UPGRADES.${there.id}.at.0`]: oldX, [`UPGRADES.${there.id}.at.1`]: oldY }) });
+  }
+  // From now on id is unlocked by parent, '' = open from the start
+  function unlockBy(id, parent) {
+    if (parent === id || parent === parentOf(id)) return;
+    const values = {}, need = (o, by, l) => { values[`UPGRADES.${o}.needs.0`] = by; values[`UPGRADES.${o}.needs.1`] = l; };
+    // If the parent came after id until now, it takes over the place of id in the order. Otherwise both would wait for each other.
+    if (parent && before(parent).includes(id)) need(parent, parentOf(id), treeValue(id, 'needs.1'));
+    need(id, parent, parent ? 1 : 0);
+    setAll(values);
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  function svg(tag, attributes, ...children) {
+    const e = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+    e.append(...children);
+    return e;
+  }
+  const TILE_Y = 24;   // middle of the symbol in its cell, as in style.css
+
+  function buildTree(page) {
+    const lines = svg('svg', { class: 'ways' }), pulled = svg('svg', { class: 'ways over' }), target = el('i', { className: 'target', hidden: true });
+    const board = el('div', { id: 'tuneTree' }, lines, target, pulled), nodes = new Map();
+    board.style.setProperty('--cols', TREE.cols);
+    const pick = id => { if (state.upgrade !== id) { state.upgrade = id; keep(); refresh(); } };
+    const cellAt = e => {
+      const r = board.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / r.width * TREE.cols), y = Math.floor((e.clientY - r.top) / r.height * rows);
+      return x >= 0 && y >= 0 && x < TREE.cols && y < rows ? [x, y] : null;
+    };
+    const idAt = cell => cell && UPGRADES.find(u => placeOf(u.id).join() === cell.join())?.id;
+    let rows = 1, drag = null, moved = false;   // moved: the click after a drag selects nothing
+
+    for (const { id, icon } of UPGRADES) {
+      const name = own(() => treeValue(id, 'name'), 'b'), when = out(r => soonest(r, id, 1), 'span'), price = own(() => short(costAt(upgradeOf(id), 0)), 'span');
+      const need = own(() => parentOf(id) ? `ab ${treeValue(id, 'needs.1')}` : '', 'small');
+      const dot = el('i', { className: 'dot', title: 'Auf ein anderes Upgrade ziehen: Das wird dann hiervon freigeschaltet' });
+      const node = button(svg('svg', { viewBox: '0 0 24 24' }, svg('path', { d: icon })), null, { className: 'step' });
+      node.append(need, dot, name, el('span', { className: 'facts' }, when, ' · ', price));
+      nodes.set(id, node);
+      board.append(node);
+      outputs.push(() => {
+        const [x, y] = placeOf(id);
+        node.style.gridArea = `${y + 1} / ${x + 1}`;
+        node.classList.toggle('picked', id === state.upgrade);
+        node.classList.toggle('changed', Object.keys(state.draft).some(path => path.startsWith(`UPGRADES.${id}.`)));
+        need.title = parentOf(id) ? `Braucht ${treeValue(parentOf(id), 'name')} Stufe ${treeValue(id, 'needs.1')}` : '';
+        need.hidden = !parentOf(id);
+      });
+      for (const type of ['focus', 'click']) node.addEventListener(type, () => { if (!moved) pick(id); });
+      node.addEventListener('pointerdown', e => {
+        if (e.button) return;
+        moved = false;
+        const was = state.upgrade === id;
+        pick(id);
+        if (e.pointerType !== 'mouse' && !was) return;   // a finger that is not on the selected one scrolls
+        drag = { id, link: e.target === dot, x: e.clientX, y: e.clientY, on: false };
+        node.setPointerCapture(e.pointerId);
+      });
+      node.addEventListener('pointermove', e => {
+        if (!drag || (!drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5)) return;
+        drag.on = moved = true;
+        drag.cell = cellAt(e);
+        const over = idAt(drag.cell);
+        if (drag.link) {
+          const r = board.getBoundingClientRect();
+          drag.to = [e.clientX - r.left, e.clientY - r.top];
+          drawWays();
+        } else node.style.transform = `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)`;
+        node.classList.toggle('dragged', !drag.link);
+        target.hidden = !drag.cell || (drag.link && (!over || over === id));
+        if (drag.cell) target.style.gridArea = `${drag.cell[1] + 1} / ${drag.cell[0] + 1}`;
+      });
+      const drop = e => {
+        if (!drag) return;
+        const { on, link, cell } = drag, over = idAt(cell);
+        drag = null;
+        target.hidden = true;
+        node.style.transform = '';
+        node.classList.remove('dragged');
+        if (on && cell && e.type === 'pointerup') { if (!link) moveTo(id, ...cell); else if (over) { unlockBy(over, id); pick(over); } }
+        drawWays();
+      };
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) node.addEventListener(type, drop);
+      node.addEventListener('keydown', e => {
+        const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+        if (!way) return;
+        e.preventDefault();
+        moved = false;
+        pick(id);
+        const [x, y] = placeOf(id);
+        moveTo(id, x + way[0], y + way[1]);
+      });
+    }
+
+    // Arrows from every upgrade to those it unlocks. The way to the selected one is dark.
+    function drawWays() {
+      const w = board.clientWidth / TREE.cols, h = board.clientHeight / rows;
+      if (!w) return;
+      for (const s of [lines, pulled]) s.setAttribute('viewBox', `0 0 ${board.clientWidth} ${board.clientHeight}`);
+      const middle = id => { const [x, y] = placeOf(id); return [(x + 0.5) * w, y * h + TILE_Y]; };
+      const arrow = ([x0, y0], [x1, y1], gap, className, [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2]) => {
+        const far = Math.hypot(x1 - mx, y1 - my);
+        if (far <= gap) return [];
+        const [dx, dy] = [(x1 - mx) / far, (y1 - my) / far], [x, y] = [x1 - dx * gap, y1 - dy * gap];
+        return [svg('path', { class: className, d: `M${x0} ${y0}Q${mx} ${my} ${x} ${y}M${x - dx * 7 - dy * 5} ${y - dy * 7 + dx * 5}L${x} ${y}L${x - dx * 7 + dy * 5} ${y - dy * 7 - dx * 5}` })];
+      };
+      const way = [state.upgrade, ...before(state.upgrade)];
+      lines.replaceChildren(...UPGRADES.filter(u => parentOf(u.id)).sort((a, b) => way.includes(a.id) - way.includes(b.id))
+        .flatMap(({ id }) => {
+          const from = parentOf(id), [x, y] = bendOf(placeOf(from), placeOf(id), UPGRADES.filter(u => u.id !== id && u.id !== from).map(u => placeOf(u.id)));
+          return arrow(middle(from), middle(id), 24, way.includes(id) ? 'on' : '', [(x + 0.5) * w, y * h + TILE_Y]);
+        }));
+      pulled.replaceChildren(...(drag?.link && drag.to ? arrow(middle(drag.id), drag.to, 0, 'on') : []));
+    }
+    outputs.push(() => {
+      rows = Math.min(TREE.rows, Math.max(...UPGRADES.map(u => placeOf(u.id)[1])) + 2);   // one free row to drag to
+      board.style.setProperty('--rows', rows);
+      drawWays();
+    });
+    new ResizeObserver(drawWays).observe(board);
+
+    // The selected upgrade below the tree: what it needs, what each level costs and when that is possible
+    const bar = el('div', { id: 'tuneStep' });
+    let shown = null;
+    outputs.push(() => {
+      if (shown !== state.upgrade) {
+        shown = state.upgrade;
+        inputs = inputs.filter(i => !bar.contains(i.input));
+        const id = shown, p = `UPGRADES.${id}.`, f = (text, key, props) => el('label', {}, el('span', {}, text), field(p + key, { label: `${treeValue(id, 'name')}, ${text}`, ...props }));
+        bar.level = f('ab Stufe', 'needs.1');
+        bar.list = el('table');
+        bar.replaceChildren(el('div', {}, el('b', {}, treeValue(id, 'name')), f('Braucht', 'needs.0', { set: (_, parent) => unlockBy(id, parent) }), bar.level,
+          f('Erster Preis', 'cost'), f('Faktor', 'growth'), f('Stufen', 'max')), el('div', { className: 'scroll' }, bar.list));
+      }
+      bar.level.hidden = !parentOf(shown);
+      const u = upgradeOf(shown), levels = Array.from({ length: u.max }, (_, l) => l + 1);
+      const row = (name, show) => el('tr', {}, el('th', { scope: 'row' }, name), ...levels.map(l => el('td', {}, show(l))));
+      bar.list.replaceChildren(row('Stufe', String), row('Preis', l => short(costAt(u, l - 1))), row('Frühestens', l => results.draft ? soonest(results.draft, shown, l) : '…'));
+    });
+
+    const same = () => !Object.keys({ ...TUNING.live, ...state.draft }).some(path => path.startsWith('UPGRADES.') && get(path) !== TUNING.fields.get(path).standard);
+    const write = button('In config.js schreiben', () => submit(true), { title: 'Schreibt alle geänderten Upgrades fest in die Datei auf dem Server. Gilt sofort für alle.' });
+    outputs.push(() => { write.disabled = same() || !!results.error; });
+    page.append(el('div', { id: 'tuneTreeHead' }, el('p', {}, 'Ziehen verschiebt ein Upgrade. Vom Punkt am Symbol auf ein anderes gezogen, schaltet es das andere frei.'),
+      button('Als Text kopieren', async () => tell(await copy(treeText()) ? 'Skilltree kopiert' : 'Kopieren hat nicht geklappt.')), write), board, bar);
+  }
+
+  // The whole tree as text, to hand it on. The last line is what server/config-file.js takes.
+  function treeText() {
+    const r = results.draft, time = id => r?.earliest[id]?.[0] ?? Infinity;
+    const { changes } = TUNING.merge(TUNING.live, state.draft), own = Object.entries(changes || {}).filter(([path]) => path.startsWith('UPGRADES.'));
+    const name = id => id ? treeValue(id, 'name') : 'nichts';
+    return ['Sloprock, Skilltree',
+      `Annahmen: ${state.players} Spieler, Karte ${MAPS.find(m => m.id === state.map).name}, ${state.pace} % Abbauzeit. Idealer Lauf: ${r ? clock(r.time) : '?'}`, '',
+      'Frühestens | Upgrade | Braucht | Preise der Stufen',
+      ...UPGRADES.map(u => u.id).sort((a, b) => time(a) - time(b)).map(id => {
+        const u = upgradeOf(id), parent = parentOf(id);
+        return [r ? soonest(r, id, 1) : '?', `${name(id)} (${id})`, parent ? `${name(parent)} Stufe ${treeValue(id, 'needs.1')}` : 'nichts', Array.from({ length: u.max }, (_, l) => short(costAt(u, l))).join(', ')].join(' | ');
+      }), '',
+      `Geändert (config.js -> neu): ${own.length || 'nichts'}`,
+      ...own.map(([path, v]) => `${path}: ${JSON.stringify(TUNING.fields.get(path).standard)} -> ${JSON.stringify(v)}`), '',
+      JSON.stringify(Object.fromEntries(own))].join('\n');
+  }
+
   const VIEWS = {
+    tree: buildTree,
+
     upgrades(page) {
       const rows = [];
       let group = null;
@@ -240,7 +423,7 @@ function createEditor({ send, copy, players }) {
           shown = state.upgrade;
           inputs = inputs.filter(i => !detail.contains(i.input));
           const u = UPGRADES.find(o => o.id === shown), p = `UPGRADES.${shown}.`, list = el('tbody');
-          const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit']), ...(u.needs ? ['needs.0', 'needs.1'] : [])];
+          const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit'])];
           detail.replaceChildren(el('div', {}, el('h2', {}, u.name), ...more.map(k => line(p + k))),
             el('div', { className: 'scroll levels' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Stufe', 'Wert', 'Preis', 'Frühestens'].map(t => el('th', { scope: 'col' }, t)))), list)));
           detail.levels = list;
@@ -415,6 +598,7 @@ function createEditor({ send, copy, players }) {
     $('tuneState').classList.toggle('bad', !!results.error);
     $('tuneApply').disabled = !n || !!results.error;
     $('tuneDiscard').disabled = !n;
+    $('tuneCopy').hidden = state.tab === 'tree';   // it has its own
     $('tuneCopy').disabled = !n && !Object.keys(TUNING.live).length;
     $('tuneDefaults').disabled = [...TUNING.fields.values()].every(f => get(f.path) === f.standard);
   }
@@ -449,20 +633,28 @@ function createEditor({ send, copy, players }) {
     for (const f of TUNING.fields.values()) if (live(f) !== f.standard) state.draft[f.path] = f.standard;
     restart();
   });
-  $('tuneApply').addEventListener('click', () => {
-    const draft = Object.fromEntries(Object.entries(state.draft).map(([path, v]) => [path, v === TUNING.fields.get(path).standard ? null : v]));
-    state.sent = true;
+  // Shows a message for a moment
+  let telling = 0;
+  function tell(text) {
+    state.message = text;
+    refresh();
+    clearTimeout(telling);
+    telling = setTimeout(() => { if (state.message === text) { state.message = ''; refresh(); } }, 5000);
+  }
+  // file: only the upgrades, straight into config.js. Changes in the other tabs stay a draft.
+  function submit(file) {
+    const draft = Object.fromEntries(Object.entries(state.draft).filter(([path]) => !file || path.startsWith('UPGRADES.')).map(([path, v]) => [path, v === TUNING.fields.get(path).standard ? null : v]));
+    state.sent = file ? 'file' : true;
     state.message = 'Wird übernommen …';
     keep();
     refresh();
-    if (!send({ t: 'tune', draft })) answer({ error: 'Keine Verbindung zum Server.' });
-  });
+    if (!send({ t: 'tune', draft, file })) answer({ error: 'Keine Verbindung zum Server.' });
+  }
+  $('tuneApply').addEventListener('click', () => submit(false));
   $('tuneCopy').addEventListener('click', async () => {
     const { changes } = TUNING.merge(TUNING.live, state.draft);
     const lines = Object.entries(changes || {}).map(([path, v]) => `${path}: ${JSON.stringify(TUNING.fields.get(path).standard)} -> ${JSON.stringify(v)}`);
-    state.message = await copy(['Sloprock, geänderte Werte (config.js -> neu)', ...lines].join('\n')) ? 'Änderungen kopiert' : 'Kopieren hat nicht geklappt.';
-    refresh();
-    state.message = '';
+    tell(await copy(['Sloprock, geänderte Werte (config.js -> neu)', ...lines].join('\n')) ? 'Änderungen kopiert' : 'Kopieren hat nicht geklappt.');
   });
   $('editor').addEventListener('keydown', e => {
     if (e.key !== 'Escape' || !['INPUT', 'SELECT'].includes(e.target.tagName)) return;
@@ -474,10 +666,8 @@ function createEditor({ send, copy, players }) {
   // The server did not accept it. If it did, the page is loaded again instead.
   function answer({ error }) {
     state.sent = false;
-    state.message = error;
     keep();
-    refresh();
-    state.message = '';
+    tell(error);
   }
   return {
     answer,
@@ -486,9 +676,10 @@ function createEditor({ send, copy, players }) {
       state.open = true;
       state.map = MOUNTAIN.id;
       state.message = '';
-      if (state.sent) { state.sent = false; if (!changedCount()) state.message = 'Übernommen, gilt jetzt für alle.'; }
+      const done = state.sent === 'file' ? 'Steht jetzt in config.js und gilt für alle.' : state.sent && !changedCount() ? 'Übernommen, gilt jetzt für alle.' : '';
+      state.sent = false;
       showTab(state.tab);
-      state.message = '';
+      if (done) tell(done);
       calculateSoon();
       keep();
     },

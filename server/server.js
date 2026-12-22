@@ -7,12 +7,13 @@
      NOTES file for the developer notes (key N in the game), default dev-notes.md in the main folder.
            Next to it: the same with -plain in its name, only the texts
      DATA  folder for the save and the lag log (lag.log, see monitor.js), default data/.
-           tuning.json in it holds the values changed with the editor in the game
+           tuning.json in it holds the values changed with the editor in the game,
+           config-<time>.js is config.js from before the editor wrote into it
 
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names, colors }   name { p, name }   color { p, color }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   tune { draft }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+     maxAll   tune { draft, file }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
      voteOpen   vote { p, map }   voteStart   voteCancel   (new game, see below)
    Messages to the browser: hello, vote, building, map, places, names, state, orbital, income, replay, chat, note, notes,
    notesChanged, tuning, tuned, stats, full (JSON) and the binary
@@ -49,6 +50,7 @@ for (const file of ['config.js', 'tuning.js', 'mountain.js', 'protocol.js']) {
 const createGame = require('./sim.js');
 const createMonitor = require('./monitor.js');
 const createNotes = require('./notes.js');
+const { writeConfig } = require('./config-file.js');
 
 /* ---------- Save ---------- */
 
@@ -142,8 +144,9 @@ const FILES = ['index.html', 'style.css', 'config.js', 'tuning.js', 'mountain.js
 
 // Changes with every version, so that open pages reload after an update
 const hash = (...parts) => parts.reduce((h, part) => h.update(part), crypto.createHash('sha256')).digest('hex').slice(0, 12);
-const FILES_HASH = hash(...FILES.map(file => fs.readFileSync(path.join(ROOT, file))));
-const buildNow = () => hash(FILES_HASH, JSON.stringify(TUNING.live));
+const hashFiles = () => hash(...FILES.map(file => fs.readFileSync(path.join(ROOT, file))));
+let filesHash = hashFiles();
+const buildNow = () => hash(filesHash, JSON.stringify(TUNING.live));
 let build = buildNow();
 
 const server = http.createServer((req, res) => {
@@ -356,23 +359,42 @@ function changeNote(me, id, text) {
 
 /* ---------- Values of config.js, changed in the game ---------- */
 
-// draft = { path: value }, null = back to what config.js says. Everybody loads the page again afterwards.
-function tune(me, draft) {
+/* draft = { path: value }, null = back to what config.js says. Everybody loads the page again afterwards.
+   toFile: all changed upgrades go into config.js itself. The other changes stay in tuning.json. */
+function tune(me, draft, toFile) {
   const answer = error => send(me.ws, { t: 'tuning', error });
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return;
   if (!mayWrite(me, 'tune')) { answer('Nicht so schnell, bitte gleich noch mal.'); return; }
   const { changes, error } = TUNING.merge(TUNING.live, draft), problem = error || TUNING.check(changes);
   if (problem) { answer(problem); return; }
+  const fixed = toFile ? Object.keys(changes).filter(name => name.startsWith('UPGRADES.')) : [];
+  if (toFile && !fixed.length) { answer('Im Skilltree ist nichts anders als in config.js.'); return; }
+  if (toFile) {
+    try {
+      const values = Object.fromEntries(fixed.map(name => [name, changes[name]]));
+      const expected = Object.fromEntries([...TUNING.fields.values()].map(f => [f.path, f.standard]));
+      if (!writeConfig(values, { ...expected, ...values }, { backup: path.join(DATA, `config-${stamp()}.js`) })) {
+        answer('config.js wurde geändert, seit der Server läuft. Startet ihn neu, dann geht es.');
+        return;
+      }
+    } catch (e) {
+      console.error(`Could not write config.js: ${e.message}`);
+      answer('Der Server konnte config.js nicht schreiben.');
+      return;
+    }
+  }
   try {
-    fs.writeFileSync(TUNED + '.tmp', JSON.stringify(changes, null, 2));
+    const rest = Object.fromEntries(Object.entries(changes).filter(([name]) => !fixed.includes(name)));
+    fs.writeFileSync(TUNED + '.tmp', JSON.stringify(rest, null, 2));
     fs.renameSync(TUNED + '.tmp', TUNED);
   } catch (e) {
     console.error(`Could not save the values: ${e.message}`);
-    answer('Der Server konnte die Werte nicht speichern.');
-    return;
+    // With toFile it goes on: what is left over in there is the same as in config.js now
+    if (!toFile) { answer('Der Server konnte die Werte nicht speichern.'); return; }
   }
   const saved = game.save();
   TUNING.set(changes);
+  if (toFile) { TUNING.adopt(fixed); filesHash = hashFiles(); }
   if (!game.retune(saved)) fs.writeFileSync(path.join(DATA, `save-old-mountain-${stamp()}.json`), JSON.stringify(saved));
   unsaved = true;
   build = buildNow();
@@ -408,7 +430,7 @@ const HANDLERS = {
   buy(me, { p, id }) { if (slotOf(me, p) !== undefined && game.buy(me.slots[p], id)) sendState(); },
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
-  tune(me, { draft }) { tune(me, draft); },
+  tune(me, { draft, file }) { tune(me, draft, file === true); },
   orbital(me, { p, x, y, angle }) {
     const shot = slotOf(me, p) === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
     if (!shot) return;

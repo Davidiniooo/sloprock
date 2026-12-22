@@ -70,14 +70,13 @@ module.exports = function createGame(saved) {
   function refreshStats() {
     for (const u of UPGRADES) S[u.id] = valueOf(u, level[u.id]);
   }
-  const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
   const canShop = p => p.active && (S.shopAnywhere > 0 || Math.hypot(p.x - C.shopX, p.y - H) <= C.shopRadius + SHOP_SLACK);
 
   function buy(slot, id) {
     const u = UPGRADES.find(o => o.id === id);
     if (!u || !canShop(players[slot])) return false;
     const cost = costAt(u, level[u.id]);
-    if (level[u.id] >= u.max || !unlocked(u) || !(cheat || money >= cost)) return false;
+    if (level[u.id] >= u.max || !isUnlocked(u, level) || !(cheat || money >= cost)) return false;
     if (!cheat) money -= cost;
     level[u.id]++;
     refreshStats();

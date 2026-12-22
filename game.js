@@ -53,7 +53,7 @@
   }
   const costOf = u => costAt(u, level[u.id]);
   const canAfford = cost => cheat || money >= cost;
-  const unlocked = u => level[u.id] > 0 || !u.needs || level[u.needs[0]] >= u.needs[1];
+  const unlocked = u => isUnlocked(u, level);
   function buy(u) {
     if (canShop(buyer)) { send({ t: 'buy', p: Math.max(0, players.indexOf(buyer)), id: u.id }); return; }
     $('shopFar').classList.add('nudge');
@@ -1813,14 +1813,17 @@
   }
   function buildTree() {
     const tree = $('tree');
-    const cols = Math.max(...UPGRADES.map(u => u.at[0])) + 1, lines = Math.max(...UPGRADES.map(u => u.at[1])) + 1;
+    // Empty columns and rows at the edges are left out
+    const [left, top] = [0, 1].map(k => Math.min(...UPGRADES.map(u => u.at[k])));
+    const cols = Math.max(...UPGRADES.map(u => u.at[0])) + 1 - left, lines = Math.max(...UPGRADES.map(u => u.at[1])) + 1 - top;
     tree.style.setProperty('--cols', cols);
     tree.style.setProperty('--rows', lines);
     const links = svg('svg', { class: 'links', viewBox: `0 0 ${cols} ${lines}`, preserveAspectRatio: 'none' }, tree);
 
     for (const u of UPGRADES) {
-      const [x, y] = u.at, parent = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
-      const link = parent && svg('line', { x1: parent.at[0] + 0.5, y1: parent.at[1] + 0.5, x2: x + 0.5, y2: y + 0.5 }, links);
+      const x = u.at[0] - left, y = u.at[1] - top, parent = neededBy(u);
+      const bend = parent && bendOf(parent.at, u.at, UPGRADES.filter(o => o !== u && o !== parent).map(o => o.at));
+      const link = parent && svg('path', { d: `M${parent.at[0] - left + 0.5} ${parent.at[1] - top + 0.5}Q${bend[0] - left + 0.5} ${bend[1] - top + 0.5} ${x + 0.5} ${y + 0.5}` }, links);
 
       const el = document.createElement('button');
       el.type = 'button';
@@ -1853,7 +1856,7 @@
     if (key === 'buy') { buy(shown); return; }   // holding the key keeps buying
     if (repeat) return;
     const [dx, dy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[key];
-    const linked = u => (u.needs && u.needs[0] === shown.id) || (shown.needs && shown.needs[0] === u.id);
+    const linked = u => u.needs[0] === shown.id || shown.needs[0] === u.id;
     let best = null, least = Infinity;
     for (const { u, el } of nodes) {
       const x = u.at[0] - shown.at[0], y = u.at[1] - shown.at[1];
@@ -1893,7 +1896,7 @@
     setText($('upLevel'), `Stufe ${l} von ${u.max}`);
     setText($('upInfo'), touch && u.tap ? u.info.replace(/^[^:(]*(\([^)]*\))?: /, `${u.tap}: `) : u.info);
     setText($('upValue'), max ? now : now + ' → ' + u.show(valueOf(u, l + 1), l + 1));
-    const need = u.needs && UPGRADES.find(o => o.id === u.needs[0]);
+    const need = neededBy(u);
     setText($('upCost'), max ? 'Höchste Stufe' : unlocked(u) ? 'Kostet ' + short(costOf(u)) : `Braucht ${need.name} Stufe ${u.needs[1]}`);
     setText($('upKey'), buyer === players[1] ? 'Enter' : 'Leertaste');
     $('upKey').hidden = !here || max || !unlocked(u) || !canAfford(costOf(u));

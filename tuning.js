@@ -145,9 +145,10 @@ const TUNING = (() => {
     add('upgrades', p + 'max', 'Stufen', 'So oft kann man es kaufen.', { min: 1, max: u.id === 'toolPower' ? TOOLS.length - 1 : 300, int: true });
     add('upgrades', p + 'cost', 'Erster Preis', 'Preis der ersten Stufe.', { min: 0, max: 1e15 });
     add('upgrades', p + 'growth', 'Preisfaktor', 'Jede Stufe kostet so viel mal mehr als die davor. Preise werden auf zwei Stellen gerundet.', { unit: '×', min: 0.1, max: 1000 });
-    if (!u.needs) continue;
-    add('upgrades', p + 'needs.0', 'Braucht', 'Bleibt gesperrt, bis dieses Upgrade weit genug ist.', { type: 'choice', choices: UPGRADES.filter(o => o !== u).map(o => [o.id, o.name]) });
+    add('upgrades', p + 'needs.0', 'Braucht', 'Bleibt gesperrt, bis dieses Upgrade weit genug ist.', { type: 'choice', choices: [['', 'nichts'], ...UPGRADES.filter(o => o !== u).map(o => [o.id, o.name])] });
     add('upgrades', p + 'needs.1', 'Auf Stufe', 'So weit muss das andere Upgrade sein.', { min: 0, max: 300, int: true });
+    add('upgrades', p + 'at.0', 'Spalte', 'Platz im Skilltree, von links.', { min: 0, max: TREE.cols - 1, int: true });
+    add('upgrades', p + 'at.1', 'Zeile', 'Platz im Skilltree, von oben.', { min: 0, max: TREE.rows - 1, int: true });
   }
 
   /* ---------- Changing ---------- */
@@ -158,6 +159,11 @@ const TUNING = (() => {
     for (const f of fields.values()) write(f, Object.hasOwn(changes, f.path) ? changes[f.path] : f.standard);
     PLAYERS.forEach((p, i) => { SOURCES[i].color = p.chart; });
     live = { ...changes };
+  }
+
+  // These changes stand in config.js itself now, so they are no longer changes
+  function adopt(paths) {
+    for (const path of paths) if (Object.hasOwn(live, path)) { fields.get(path).standard = live[path]; delete live[path]; }
   }
 
   // Returns [value] in the form it is kept, or a text saying what is wrong
@@ -196,12 +202,13 @@ const TUNING = (() => {
         if (!(costAt(u, l) <= 1e300)) return `${u.name}: Der Preis wird unendlich.`;
       }
       const seen = new Set();
-      for (let o = u; o.needs; o = UPGRADES.find(q => q.id === o.needs[0])) {
+      for (let o = u, other; (other = neededBy(o)); o = other) {
         if (seen.has(o.id)) return `${u.name}: Die Voraussetzungen drehen sich im Kreis.`;
         seen.add(o.id);
-        const other = UPGRADES.find(q => q.id === o.needs[0]);
         if (o.needs[1] > other.max) return `${o.name}: ${other.name} hat nur ${other.max} Stufen.`;
       }
+      const same = UPGRADES.find(o => o !== u && o.at.join() === u.at.join());
+      if (same) return `${u.name} und ${same.name} liegen im Skilltree auf demselben Platz.`;
     }
     return null;
   }
@@ -248,5 +255,5 @@ const TUNING = (() => {
     return { changes: next };
   }
 
-  return { fields, read, set, clean, check, range, merge, KIND_NAMES, get live() { return live; } };
+  return { fields, read, set, adopt, clean, check, range, merge, KIND_NAMES, get live() { return live; } };
 })();
