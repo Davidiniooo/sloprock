@@ -672,7 +672,7 @@
   function drawShaken(cx, cy, left, width, s) {
     const power = orbitalPower();
     if (!power) { drawView(cx, cy, left, width, s); return; }
-    const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
+    const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
     const near = 1 - 0.6 * clamp((Math.abs(off) - sight) / 150, 0, 1), [qx, qy] = quake(power * near);
     drawView(cx + qx / s, cy + qy / s, left, width, s);
     const hit = orbitalTime() - C.orbitalCharge;
@@ -1272,10 +1272,10 @@
      one shoots down. X and Y turn blocks into pixels, s = pixels per block. */
   function drawOrbital(g, X, Y, s) {
     if (!orbital) return;
-    const { x, y, angle } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle), t = orbitalTime();
+    const { x, y, angle, width: wide } = orbital, { dx, dy, from, to } = orbitalPath(H, y, angle, wide), t = orbitalTime();
     if (t < 0) return;
     const charge = Math.min(1, t / C.orbitalCharge), part = clamp((t - C.orbitalCharge) / C.orbitalBurn, 0, 1);
-    const fade = 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1), wide = C.orbitalWidth, flicker = 0.94 + Math.random() * 0.12;
+    const fade = 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1), flicker = 0.94 + Math.random() * 0.12;
     const at = (along, side = 0) => [X(x + dx * along + dy * side), Y(y + dy * along - dx * side)];
     const line = (a, b, width, color, alpha) => {
       g.globalAlpha = alpha;
@@ -1332,8 +1332,8 @@
     }
     const burn = orbital ? (orbitalTime() - C.orbitalCharge) / C.orbitalBurn : 0;
     if (burn > 0 && burn < 1) {   // rubble around the tip, if somebody here can see it
-      const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
-      if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * C.orbitalWidth, y, GROUND_TOP, 5);
+      const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle, orbital.width), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
+      if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * orbital.width, y, GROUND_TOP, 5);
     }
     if (!isOpen('orbital')) { aim.keys.clear(); return; }
     // A short press moves by about a block, holding gets faster
@@ -1353,7 +1353,7 @@
     g.clearRect(0, 0, w, h);
     g.imageSmoothingEnabled = s < 1;
     g.drawImage(mapLayer, ox, Y(MAP_TOP), W * s, (H - MAP_TOP) * s);
-    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle), half = C.orbitalWidth / 2, ready = orbitalReady();
+    const { dx, dy, from, to } = orbitalPath(H, aim.y, aim.angle, orbitalWidthOf(level.orbital)), half = orbitalWidthOf(level.orbital) / 2, ready = orbitalReady();
     if (!orbital) {   // where it would hit
       const at = (along, side) => [X(aim.x + dx * along + dy * side), Y(aim.y + dy * along - dx * side)];
       g.fillStyle = ready ? C.orbitalColor : '#8fa3b3';
@@ -1375,7 +1375,7 @@
     for (const p of people) if (p.active) markPlayer(g, X(p.x), Y(p.y + HH), s, p.color);
     drawOrbital(g, X, Y, s);
 
-    const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
+    const hit = orbitalCells(MOUNTAIN, aim.x, aim.y, aim.angle, orbitalWidthOf(level.orbital)).reduce((n, { i }) => n + (block[i] ? 1 : 0), 0);
     setText($('aimHits'), `trifft ${hit.toLocaleString('de-DE')} Blöcke`);
     setText($('aimDegrees'), `${num(aim.angle, 0)}°`.replace('-0', '0').replace('-', '−'));
     if (document.activeElement !== $('aimAngle')) $('aimAngle').value = aim.angle;

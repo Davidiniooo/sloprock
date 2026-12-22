@@ -58,7 +58,7 @@ function calculate({ changes, map, players, pace }) {
     ores[kind].value += LAYERS[o - 1].value * ORES[kind].value;
   });
   const S = model.statsOf(all), strike = { blocks: 0, value: 0 };
-  for (const { i } of orbitalCells(M, topX + 0.5, M.H / 2, 0)) if (M.origin[i]) {
+  for (const { i } of orbitalCells(M, topX + 0.5, M.H / 2, 0, CONFIG.orbitalWidthMax)) if (M.origin[i]) {
     strike.blocks++;
     strike.value += LAYERS[M.origin[i] - 1].value * (M.ore[i] ? ORES[M.ore[i] - 1].value : 1);
   }

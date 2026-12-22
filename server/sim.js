@@ -340,8 +340,8 @@ module.exports = function createGame(saved) {
     x = clamp(x, 0, W);
     y = clamp(y, 0, H);
     angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
-    const { from, to } = orbitalPath(H, y, angle);
-    orbital = { shot: { slot, x, y, angle, tick }, cells: orbitalCells({ W, H }, x, y, angle), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
+    const width = orbitalWidthOf(level.orbital), { from, to } = orbitalPath(H, y, angle, width);
+    orbital = { shot: { slot, x, y, angle, width, tick }, cells: orbitalCells({ W, H }, x, y, angle, width), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
     orbitalWait = S.orbital;
     return orbital.shot;
   }

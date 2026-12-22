@@ -296,7 +296,7 @@ function createEditor({ send, copy, players }) {
       page.append(list('weapons', 'CONFIG.'));
       page.append(el('h2', {}, 'Kraft des Lasers auf der höchsten Stufe'), table(['Taste gehalten', 'Tempo im Vergleich zur Hacke'],
         [0, 1, 2, 3, 4, 5, 7, 10].map((t, i) => el('tr', {}, el('td', {}, `${t} s`), out(r => `× ${num(r.ramp[i][1], 2)}`)))));
-      page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel'), table(['', ''], [
+      page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), table(['', ''], [
         ['Trifft', r => `${whole(r.strike.blocks)} Blöcke, ${num(r.strike.blocks / r.total * 100)} % des Bergs`],
         ['Geld ohne Multiplikatoren', r => short(r.strike.value)],
         ['Geld zum gewählten Zeitpunkt', r => short(r.strike.value * at(r).mult)],

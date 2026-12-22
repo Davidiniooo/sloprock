@@ -38,11 +38,12 @@ const CONFIG = {
 
   // Orbital strike: comes from the sky and burns through everything down to the ground
   orbitalWidth: 6,        // blocks
+  orbitalWidthMax: 12,    // the same on the highest level
   orbitalAngle: 60,       // at most this many degrees away from vertical
   orbitalTop: -6,         // row in which the thin beams meet
   orbitalCharge: 1.4,     // seconds until the beam starts
-  orbitalBurn: 1.8,       // seconds from the sky to the ground
-  orbitalFade: 0.7,
+  orbitalBurn: 3,         // seconds from the sky to the ground
+  orbitalFade: 1.5,
   orbitalColor: '#2bff5a',
   quake: 14,              // pixels the picture shakes at most (orbital strike, end of the game), 0 = never
 
@@ -185,17 +186,18 @@ function laserPower(t) {
 
 /* The orbital strike goes through the point x, y. angle = degrees from vertical, positive = it comes
    from the left. "along" is the way on the beam, 0 at that point and growing downwards. */
-function orbitalPath(H, y, angle) {
+const orbitalWidthOf = level => level >= UPGRADES.find(u => u.id === 'orbital').max ? CONFIG.orbitalWidthMax : CONFIG.orbitalWidth;
+function orbitalPath(H, y, angle, width) {
   const a = angle * Math.PI / 180, cos = Math.cos(a);
   return {
     dx: Math.sin(a), dy: cos,
     from: (CONFIG.orbitalTop - y) / cos,
-    to: (H - y) / cos + CONFIG.orbitalWidth / 2 * Math.abs(Math.tan(a)),
+    to: (H - y) / cos + width / 2 * Math.abs(Math.tan(a)),
   };
 }
 // All cells it burns, in the order in which it reaches them: [{ i, along }]
-function orbitalCells({ W, H }, x, y, angle) {
-  const { dx, dy } = orbitalPath(H, y, angle), half = CONFIG.orbitalWidth / 2, cells = [];
+function orbitalCells({ W, H }, x, y, angle, width) {
+  const { dx, dy } = orbitalPath(H, y, angle, width), half = width / 2, cells = [];
   for (let row = 0; row < H; row++) {
     const v = row + 0.5 - y, middle = x + v * dx / dy, reach = half / dy + 1;
     for (let col = Math.max(0, Math.floor(middle - reach)); col < W && col <= middle + reach; col++) {
@@ -237,7 +239,7 @@ const UPGRADES = [
     kind: 'unlock', from: 1, step: 0.25, limit: 2, show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 400000, growth: 2.2,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
-  { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   info: 'Taste 1: Ziel und Winkel auf der Karte wählen und feuern. Der Strahl aus dem All ist 6 Blöcke breit und brennt durch jedes Gestein bis zum Boden. Ihr teilt ihn euch, der Wert ist die Ladezeit.',
+  { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   info: 'Taste 1: Ziel und Winkel auf der Karte wählen und feuern. Der Strahl aus dem All ist 6 Blöcke breit, auf der höchsten Stufe 12, und brennt durch jedes Gestein bis zum Boden. Ihr teilt ihn euch, der Wert ist die Ladezeit.',
     kind: 'unlock', from: 140, step: -20, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 5, cost: 1000000, growth: 2,
     needs: ['toolPower', 4], at: [4, 1], icon: 'M12 2v11M8 2l4 4 4-4M5 13.5l2.5 2M19 13.5l-2.5 2M3 21h18M9 18l3-3 3 3' },
 

@@ -50,6 +50,7 @@ const TUNING = (() => {
     ['laserRampLevel', 'Laser: Steigerung ab Stufe', '', 1, 100, 'Ab dieser Stufe gilt die Kurve unten statt des Werts aus dem Upgrade.', true],
     ['laserSum', 'Laser: Geld zusammenfassen', 's', 0.05, 5, 'So viele Sekunden Einnahmen erscheinen als eine Zahl. Nur Anzeige.'],
     ['orbitalWidth', 'Orbitalschlag: Breite', 'Bl.', 1, 60, 'Breite des Strahls. Die Ladezeit ist der Wert des Upgrades.', true],
+    ['orbitalWidthMax', 'Orbitalschlag: Breite, höchste Stufe', 'Bl.', 1, 60, 'Breite des Strahls, wenn das Upgrade ganz ausgebaut ist.', true],
     ['orbitalAngle', 'Orbitalschlag: größter Winkel', '°', 0, 75, 'So weit lässt er sich aus der Senkrechten drehen.', true],
     ['orbitalTop', 'Orbitalschlag: Höhe des Brennpunkts', 'Zeile', -50, 0, 'Dort treffen sich die dünnen Strahlen. 0 = oberer Rand der Welt.'],
     ['orbitalCharge', 'Orbitalschlag: Aufladen', 's', 0, 20, 'Vom Feuern bis der Strahl losgeht.'],
