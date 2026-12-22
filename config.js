@@ -62,7 +62,6 @@ const CONFIG = {
   // Drones
   droneRange: 7,          // blocks a drone flies in the time of one shot
   droneSight: 25,         // blocks around a drone in which it looks for targets
-  droneStep: 3,           // seekers dig a column at most this many blocks below its neighbours
 
   // Split screen
   splitFlash: 1.1,        // seconds the glow in the player colour lasts
@@ -291,7 +290,7 @@ const UPGRADES = [
     needs: ['valueMult', 1], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 
   // Automation
-  { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen tragen den Berg selbstständig von oben ab.',
+  { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen bauen selbstständig ab, von oben, von der Seite und in euren Gängen: jeden Block mit einer freien Seite.',
     kind: 'fib', from: 0, step: 1, show: v => num(v),             max: 11, cost: 100, growth: 2.2,
     needs: ['hitDamage', 2], at: [3, 3], icon: 'M7 11h10v6H7zM12 11V7M3 7h18M9.5 17v3M14.5 17v3' },
   { id: 'dronePower', group: 'Automatisierung', name: 'Drohnenkraft',   info: 'Drohnenschaden als Anteil eures Schlagschadens.',

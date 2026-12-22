@@ -1193,13 +1193,14 @@
 
   function drawDrone(d, seeker, ox, oy, s) {
     const x = ox + d.x * s, y = oy + d.y * s;
-    if (d.fire > 0 && d.tx >= 0) {
+    if (d.fire > 0 && d.tx >= 0) {   // ends on the side of the block where the drone is
+      const dx = d.x - d.tx - 0.5, dy = d.y - d.ty - 0.5, far = Math.max(Math.abs(dx), Math.abs(dy), 0.35);
       ctx.globalAlpha = d.fire;
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = s * 0.09;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(ox + (d.tx + 0.5) * s, oy + (d.ty + 0.15) * s);
+      ctx.lineTo(ox + (d.tx + 0.5 + dx / far * 0.35) * s, oy + (d.ty + 0.5 + dy / far * 0.35) * s);
       ctx.stroke();
       ctx.globalAlpha = 1;
     }

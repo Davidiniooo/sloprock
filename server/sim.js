@@ -11,6 +11,8 @@ const STEP = 1 / PROTOCOL.TICKS;
 const SHOP_SLACK = 0.5;     // blocks: browsers see positions slightly late, do not refuse at the edge
 const REMEMBER = 200;       // positions of this many people who left are kept
 
+const SIDES = [[0, -1], [-1, 0], [1, 0], [0, 1]];
+
 module.exports = function createGame(saved) {
   /* ---------- Mountain ---------- */
 
@@ -19,7 +21,8 @@ module.exports = function createGame(saved) {
   let hp;
   let hurt;       // damage as the browsers get it: 0 = untouched, PROTOCOL.GONE = broken
   let gone;       // the broken blocks as a save holds them, one bit per cell
-  let colTop;     // topmost block of each column, H = nothing left
+  let bare;       // 1 = the block has a free side, so it can be mined
+  let faces;      // for each column the rows of its bare blocks
   let open;       // columns with anything left, in order
   let place;      // blocks of the original mountain, counted in reading order: the number of each cell
   let times;      // play time in seconds when a block broke, by that number. 0 = not yet or unknown
@@ -35,19 +38,32 @@ module.exports = function createGame(saved) {
     hp = new Float64Array(W * H);
     hurt = new Uint8Array(W * H);
     gone = Buffer.alloc(Math.ceil(W * H / 8));
-    colTop = new Int16Array(W);
     place = new Uint32Array(W * H);
     times = new Uint16Array(totalBlocks);
     minedBlocks = 0;
     for (let i = 0, k = 0; i < W * H; i++) if (block[i]) { hp[i] = maxHp(i); place[i] = k++; }
-    settleAll();
+    findFaces();
   }
-  function settleAll() {
-    for (let x = 0; x < W; x++) settleTop(x);
-    open = [...colTop.keys()].filter(x => colTop[x] < H);
+  function findFaces() {
+    bare = new Uint8Array(W * H);
+    faces = Array.from({ length: W }, () => []);
+    for (let i = 0; i < W * H; i++) {   // a plain loop, a large mountain has nearly two million cells
+      const x = i % W;
+      if (block[i] && (i < W || !block[i - W] || (x && !block[i - 1]) || (x < W - 1 && !block[i + 1]) || (i < W * (H - 1) && !block[i + W]))) addFace(x, (i - x) / W);
+    }
+    open = [...faces.keys()].filter(x => faces[x].length);
   }
-  function settleTop(x) {
-    while (colTop[x] < H && !block[colTop[x] * W + x]) colTop[x]++;
+  function addFace(x, y) {
+    bare[y * W + x] = 1;
+    faces[x].push(y);
+  }
+  // The block at x, y has just been broken: its neighbours can be reached from there now
+  function updateFaces(x, y) {
+    const own = faces[x];
+    if (bare[y * W + x]) own.splice(own.indexOf(y), 1);
+    bare[y * W + x] = 0;
+    for (const [dx, dy] of SIDES) if (minable(x + dx, y + dy) && !bare[(y + dy) * W + x + dx]) addFace(x + dx, y + dy);
+    if (!own.length) open.splice(openFrom(x), 1);
   }
   function solid(x, y) {
     if (y >= H || x < 0 || x >= W) return true;
@@ -150,10 +166,7 @@ module.exports = function createGame(saved) {
     removeBlock(i);
     changes.set(i, hurt[i]);
     times[place[i]] = clamp(Math.ceil(playTime), 1, 65535);
-    if (colTop[x] === y) {
-      settleTop(x);
-      if (colTop[x] >= H) open.splice(openFrom(x), 1);
-    }
+    updateFaces(x, y);
 
     const gain = baseValue(i) * S.valueMult;
     const luck = Math.random() < S.luck ? gain * (C.luckMultiplier - 1) : 0;
@@ -415,13 +428,17 @@ module.exports = function createGame(saved) {
   /* ---------- Drones ---------- */
 
   const drones = [];
-  let kept = new Set();   // columns drones leave alone, because somebody is above their topmost block
-  let aims = new Uint16Array(0);   // how many drones are working on each column
+  let kept = new Set();    // blocks drones leave alone, because somebody stands on them or is above them
+  const aims = new Map();  // block -> how many drones are working on it
 
   function keepFooting() {
     kept = new Set();
     for (const p of present()) {
-      for (let x = Math.max(0, Math.floor(p.x - HW)); x <= p.x + HW && x < W; x++) if (colTop[x] > Math.floor(p.y)) kept.add(x);
+      for (let x = Math.max(0, Math.floor(p.x - HW)); x <= p.x + HW && x < W; x++) {
+        let y = Math.max(0, Math.floor(p.y) + 1);
+        while (y < H && !block[y * W + x]) y++;
+        if (y < H) kept.add(y * W + x);
+      }
     }
   }
 
@@ -431,15 +448,18 @@ module.exports = function createGame(saved) {
       drones.push({ x: home.x, y: home.y - 2, tx: -1, ty: -1, cool: 0, rest: 0, phase: Math.random() * 6, shot: false, shotX: -1, shotY: -1 });
     }
     drones.length = S.droneCount;
-    aims = new Uint16Array(W);
-    for (const { tx } of drones) if (tx >= 0) aims[tx]++;
+    aims.clear();
+    for (const { tx, ty } of drones) if (tx >= 0) aims.set(ty * W + tx, (aims.get(ty * W + tx) || 0) + 1);
   }
-  // The column a drone works on, -1 = none
-  function aimAt(d, x) {
-    if (d.tx >= 0) aims[d.tx]--;
-    if (x >= 0) aims[x]++;
+  // The block a drone works on, x = -1: none
+  function aimAt(d, x, y) {
+    if (d.tx >= 0) {
+      const i = d.ty * W + d.tx, others = aims.get(i) - 1;
+      if (others) aims.set(i, others); else aims.delete(i);
+    }
     d.tx = x;
-    d.ty = x < 0 ? -1 : colTop[x];
+    d.ty = y;
+    if (x >= 0) aims.set(y * W + x, (aims.get(y * W + x) || 0) + 1);
   }
   // Index in open of the first column that is not left of x
   function openFrom(x) {
@@ -448,56 +468,74 @@ module.exports = function createGame(saved) {
     return a;
   }
 
-  /* The topmost block within r that pays most per shot, flight does not count. Equal pay:
-     the highest block goes first. Deeper rock pays more, so without the droneStep limit
-     every seeker would dig a narrow shaft straight down. */
+  const isFree = (x, y) => !aims.has(y * W + x) && !kept.has(y * W + x);
+
+  /* The block within r that pays most per shot, flight does not count. Equal pay: the highest one goes first. */
   function bestDroneTarget(d, r) {
     const power = hitPower() * S.dronePower;
-    let best = 0, tx = -1, top = H;
+    let best = 0, tx = -1, ty = H;
     for (let n = openFrom(d.x - r); n < open.length && open[n] <= d.x + r; n++) {
-      const x = open[n], y = colTop[x];
-      if (aims[x] || kept.has(x) || Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y) > r) continue;
-      if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
-      const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
-      if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
-    }
-    return tx;
-  }
-
-  // Drones that are no seekers take the topmost block of a random nearby column, soft ones first.
-  function pickDroneTarget(d, seeker) {
-    aimAt(d, -1);
-    let best = Infinity, tx = -1;
-    // With many drones everything in sight may be taken: then seekers look further away
-    if (seeker) for (let r = C.droneSight; tx < 0 && r < 2 * W; r *= 2) tx = bestDroneTarget(d, r);
-    if (tx >= 0) { aimAt(d, tx); return; }
-    for (let n = 0; n < 14; n++) {
-      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
-      if (colTop[x] >= H || aims[x] || kept.has(x)) continue;
-      const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
-      if (score < best) { best = score; tx = x; }
-    }
-    if (tx < 0) {   // the nearest column, if possible one that is free
-      for (const x of open) {
-        const way = Math.abs(x - d.x) + (aims[x] ? W : 0);
-        if (way < best && !kept.has(x)) { best = way; tx = x; }
+      const x = open[n];
+      for (const y of faces[x]) {
+        if (Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y) > r) continue;
+        const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
+        if ((pay > best || (pay === best && y < ty)) && isFree(x, y)) { best = pay; tx = x; ty = y; }
       }
     }
-    aimAt(d, tx);
+    return tx < 0 ? null : [tx, ty];
+  }
+  // Any block nearby, soft ones first
+  function softDroneTarget(d) {
+    let best = Infinity, target = null;
+    for (let n = 0; n < 14; n++) {
+      const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1), y = faces[x][Math.random() * faces[x].length | 0];
+      if (y === undefined || !isFree(x, y)) continue;
+      const score = hp[y * W + x] * (6 + Math.hypot(x - d.x, y - d.y));
+      if (score < best) { best = score; target = [x, y]; }
+    }
+    return target;
+  }
+  // The nearest block, if possible one that is free. Column by column to both sides, until all others are further away.
+  function nearDroneTarget(d) {
+    let best = Infinity, target = null;
+    for (let right = openFrom(d.x), left = right - 1; left >= 0 || right < open.length;) {
+      const x = right >= open.length || (left >= 0 && d.x - open[left] < open[right] - d.x) ? open[left--] : open[right++];
+      if (Math.abs(x - d.x) >= best) break;
+      for (const y of faces[x]) {
+        if (kept.has(y * W + x)) continue;
+        const way = Math.hypot(x - d.x, y - d.y) + (aims.has(y * W + x) ? W + H : 0);
+        if (way < best) { best = way; target = [x, y]; }
+      }
+    }
+    return target;
+  }
+  function pickDroneTarget(d, seeker) {
+    aimAt(d, -1, -1);
+    let target = null;
+    // With many drones everything in sight may be taken: then seekers look further away
+    if (seeker) for (let r = C.droneSight; !target && r < 2 * W; r *= 2) target = bestDroneTarget(d, r);
+    target = target || softDroneTarget(d) || nearDroneTarget(d);
+    if (target) aimAt(d, ...target);
+  }
+  // Where a drone hovers to shoot at its block: on a free side, above if possible, with some distance if there is room
+  function hoverAt(d) {
+    const near = d.x < d.tx + 0.5 ? -1 : 1;
+    const [dx, dy] = [[0, -1], [near, 0], [-near, 0], [0, 1]].find(([dx, dy]) => !solid(d.tx + dx, d.ty + dy)) || [0, -1];
+    const far = solid(d.tx + 2 * dx, d.ty + 2 * dy) ? 1 : 2.1;
+    return [d.tx + 0.5 + dx * far, d.ty + 0.5 + dy * far];
   }
 
   function updateDrone(d, seeker, dt) {
     d.phase += dt * 3;
     d.cool = Math.max(-dt, d.cool - dt);
     if (won) return;
-    if (d.tx < 0 || !minable(d.tx, d.ty) || kept.has(d.tx)) {
+    if (d.tx < 0 || !minable(d.tx, d.ty) || kept.has(d.ty * W + d.tx)) {
       if (tick < d.rest) return;
       pickDroneTarget(d, seeker);
       if (d.tx < 0) d.rest = tick + 15;   // nothing to do right now: looking everywhere takes time, so not in every step
     }
     if (d.tx < 0) return;
-    const gx = d.tx + 0.5, gy = d.ty - 1.6 + Math.sin(d.phase) * 0.12;
-    const dx = gx - d.x, dy = gy - d.y, dist = Math.hypot(dx, dy);
+    const [gx, gy] = hoverAt(d), dx = gx - d.x, dy = gy + Math.sin(d.phase) * 0.12 - d.y, dist = Math.hypot(dx, dy);
     const speed = S.droneSpeed * teamSpeed(anyTeam), step = Math.min(dist, C.droneRange * speed * dt);
     if (dist > 1e-6) { d.x += dx / dist * step; d.y += dy / dist * step; }
     if (dist < 0.5 && d.cool <= 0) {
@@ -556,7 +594,7 @@ module.exports = function createGame(saved) {
     if (fitsMountain) {
       const broken = Buffer.from(d.gone, 'base64');
       for (let i = 0; i < W * H; i++) if (origin[i] && broken[i >> 3] & (1 << (i & 7))) removeBlock(i);
-      settleAll();
+      findFaces();
       const saved = Buffer.from(d.times || '', 'base64');
       for (let i = 0; saved.length === times.byteLength && i < W * H; i++) {
         if (origin[i] && !block[i]) times[place[i]] = saved.readUInt16LE(place[i] * 2);

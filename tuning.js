@@ -70,7 +70,6 @@ const TUNING = (() => {
     ['teamRadius', 'Team-Bonus bis Abstand', 'Bl.', 0, 5000, 'So nah müssen zwei Spieler beieinander sein, damit alle schneller abbauen.'],
     ['droneRange', 'Drohnen: Flugweite pro Schuss', 'Bl.', 0.1, 200, 'So weit fliegt eine Drohne in der Zeit für einen Schuss.'],
     ['droneSight', 'Drohnen: Sichtweite', 'Bl.', 1, 300, 'In diesem Umkreis suchen sie ihr Ziel.', true],
-    ['droneStep', 'Drohnen: Grubentiefe', 'Bl.', 1, 100, 'So viel tiefer als die Nachbarspalte graben Drohnen mit Zielsuche höchstens.', true],
   ]);
   numbers('display', [
     ['quake', 'Wackeln: Stärke', 'px', 0, 60, 'Beim Orbitalschlag und am Ende des Spiels. 0 = kein Wackeln.'],
