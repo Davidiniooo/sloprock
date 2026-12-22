@@ -44,6 +44,7 @@ const CONFIG = {
   orbitalBurn: 1.8,       // seconds from the sky to the ground
   orbitalFade: 0.7,
   orbitalColor: '#2bff5a',
+  quake: 14,              // pixels the picture shakes at most (orbital strike, end of the game), 0 = never
 
   // Chat
   chatLength: 200,        // characters per message
@@ -136,6 +137,16 @@ const PLAYERS = [
   { color: '#8c2f62', chart: '#8c2f62' },
   { color: '#a87a2c', chart: '#a87a2c' },
 ];
+
+/* Everybody can choose a colour for the own character: those of the places, or one of these.
+   No two players in the game have the same one, the server sees to that. */
+const MORE_COLORS = [
+  { color: '#f06ba8', chart: '#e0559a' },
+  { color: '#7d56d6', chart: '#7d56d6' },
+  { color: '#3c9a4b', chart: '#3c9a4b' },
+  { color: '#c9203f', chart: '#c9203f' },
+];
+const COLORS = [...PLAYERS, ...MORE_COLORS];
 
 /* Income sources in the chart. The order is the stacking order and the index in server/sim.js.
    Neighbouring colours were checked for colour vision deficiencies. */

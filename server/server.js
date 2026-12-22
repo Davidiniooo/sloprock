@@ -10,7 +10,7 @@
            tuning.json in it holds the values changed with the editor in the game
 
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
-     join { id, two, names }   name { p, name }   note { text }   notes   noteEdit { id, text }
+     join { id, two, names, colors }   name { p, name }   color { p, color }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
      maxAll   tune { draft }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
      voteOpen   vote { p, map }   voteStart   voteCancel   (new game, see below)
@@ -97,6 +97,7 @@ function openGame() {
 }
 const game = openGame();
 const names = PLAYERS.map(() => null);   // chosen name of each slot
+const colors = PLAYERS.map(() => null);  // index in COLORS of each slot, null = nobody there
 const nameOf = slot => names[slot] || `Spieler ${slot + 1}`;
 const monitor = createMonitor(path.join(DATA, 'lag.log'), slot => `Spieler ${slot + 1}${names[slot] ? ` (${names[slot]})` : ''}`);
 let unsaved = false;
@@ -188,7 +189,7 @@ function addresses() {
     .flatMap(([, list]) => list.filter(a => a.family === 'IPv4' && !a.internal).map(a => `http://${a.address}:${PORT}`));
 }
 
-function join(ws, { id, two, names: wanted }) {
+function join(ws, { id, two, names: wanted, colors: liked }) {
   if (typeof id !== 'string' || !id || id.length > 64) return null;
   const slot = game.join(id);
   if (slot < 0) {
@@ -198,9 +199,11 @@ function join(ws, { id, two, names: wanted }) {
   }
   const me = { ws, id, slots: [slot], allowance: {} };
   me.names = Array.isArray(wanted) ? wanted.slice(0, 2) : [];
+  me.colors = Array.isArray(liked) ? liked.slice(0, 2) : [];
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
-  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names, vote: voteNow() });
+  setColor(me, 0, me.colors[0]);
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: addresses()[0] || null, state: game.state(), chat, names, colors, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
   sendNames();
@@ -212,15 +215,22 @@ function addSecond(me) {
   if (slot < 0) return;
   me.slots.push(slot);
   setName(me, 1, me.names[1]);
+  setColor(me, 1, me.colors[1]);
 }
 function setName(me, p, text) {
   me.names[p] = typeof text === 'string' ? text : '';
   names[me.slots[p]] = oneLine(me.names[p], CONFIG.nameLength) || null;
 }
-const sendNames = () => broadcast(JSON.stringify({ t: 'names', names }));
+// The colour somebody wants, if nobody else has it. Otherwise the one from before, that of the place, or any that is free.
+function setColor(me, p, wanted) {
+  const slot = me.slots[p], free = i => COLORS[i] && !colors.some((c, k) => c === i && k !== slot);
+  if (Number.isInteger(wanted)) me.colors[p] = wanted;
+  colors[slot] = [wanted, colors[slot], slot, ...COLORS.keys()].find(i => Number.isInteger(i) && free(i));
+}
+const sendNames = () => broadcast(JSON.stringify({ t: 'names', names, colors }));
 function leave(slot) {
   game.leave(slot);
-  names[slot] = null;
+  names[slot] = colors[slot] = null;
   if (vote) { vote.votes[slot] = null; checkVote(); }
 }
 
@@ -298,7 +308,7 @@ function say(me, text) {
   const line = typeof text === 'string' ? oneLine(text, CONFIG.chatLength) : '';
   if (!line) return;
   if (!mayWrite(me, 'chat')) { send(me.ws, { t: 'chat', slot: null, text: 'Nicht so schnell, die Nachricht wurde nicht gesendet.' }); return; }
-  const message = { slot: me.slots[0], name: nameOf(me.slots[0]), text: line };
+  const message = { slot: me.slots[0], color: colors[me.slots[0]], name: nameOf(me.slots[0]), text: line };
   chat.push(message);
   if (chat.length > CONFIG.chatKept) chat.shift();
   broadcast(JSON.stringify({ t: 'chat', ...message }));
@@ -381,6 +391,7 @@ const HANDLERS = {
     notes.list().then(list => send(me.ws, { t: 'notes', list }), error => console.error(`Notes: ${error.message}`));
   },
   name(me, { p, name }) { if (slotOf(me, p) !== undefined && mayWrite(me, 'name')) { setName(me, p, name); sendNames(); } },
+  color(me, { p, color }) { if (slotOf(me, p) !== undefined && mayWrite(me, 'color')) { setColor(me, p, color); sendNames(); } },
   stats(me, m) {
     if (!STATS.every(k => Number.isFinite(m[k]) && m[k] >= 0) || !Number.isFinite(m.at)) return;
     monitor.report(me.slots[0], { fps: m.fps, frame: m.frame, gap: m.gap, ping: m.ping, paused: m.paused === true }, me.ws.line);

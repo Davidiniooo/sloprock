@@ -356,13 +356,31 @@ button:disabled { opacity: .45; cursor: default; }
 /* New game: who is there, and one card per size, the own vote framed */
 #voteCancel { margin-left: auto; }
 #lobby { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
-#lobby li { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 12px; min-width: 170px; padding: 10px 14px 10px 12px; border-radius: 8px; background: var(--sky); font-size: 17px; }
+#lobby li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0 12px; min-width: 170px; padding: 10px 14px 10px 12px; border-radius: 8px; background: var(--sky); font-size: 17px; }
 #lobby li[hidden] { display: none; }
 #lobby .turn { box-shadow: inset 0 0 0 2px var(--ink); }
 #lobby .figure { grid-row: span 2; width: 34px; }
-#lobby input { width: 150px; padding: 2px 8px; border: 1px solid #9fb1be; border-radius: 4px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; }
-#lobby input:focus { border-color: var(--ink); }
-#lobby small { color: var(--muted); font-size: 14px; }
+.pencil { flex: none; width: 28px; height: 28px; padding: 5px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+#menu .pencil { min-height: 0; width: 38px; height: 38px; padding: 9px; background: var(--line); }
+.pencil:hover { background: #bccbd5; }
+.pencil[hidden] { display: none; }
+.pencil svg { display: block; width: 100%; fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+
+/* Name and colour of the own character, opens at the pencil */
+#look { position: fixed; z-index: 20; display: grid; gap: 8px; width: 268px; padding: 16px; border-radius: 8px; background: var(--ice); box-shadow: 0 0 0 2px var(--ink); font-size: 15px; }
+#look[hidden] { display: none; }
+#look label, #look span { color: var(--muted); }
+#look input { width: 100%; padding: 8px 11px; border: 1px solid #9fb1be; border-radius: 6px; outline: 0; background: var(--ice); color: var(--ink); font: inherit; font-size: 17px; }
+#look input:focus { border-color: var(--ink); }
+#lookColors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+#lookColors button { padding: 5px; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+#lookColors button:hover:not(:disabled) { background: var(--sky); }
+#lookColors button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ink); }
+#lookColors button:disabled { opacity: .22; cursor: not-allowed; }
+#lookColors svg { display: block; width: 100%; }
+#lookDone { padding: 9px; border: 0; border-radius: 4px; background: var(--ink); color: #fff; font: inherit; font-size: 16px; cursor: pointer; }
+#lookDone:hover { background: #2a3d4d; }
+#lobby small { grid-column: 2 / -1; color: var(--muted); font-size: 14px; }
 #mapChoice .votes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 26px; margin-top: 8px; color: var(--ink); }
 #mapChoice .votes .figure { width: 18px; margin: 0; }
 #voteState { margin-left: auto; font-size: 19px; }

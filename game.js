@@ -7,7 +7,7 @@
   const PW = 0.7, PH = 0.9, HH = PH / 2;
   // Seconds the picture lags behind the server, so that late messages do not jerk. Adapts to the connection.
   const DELAY_MIN = 0.025, DELAY_MAX = 0.2, DELAY_SPARE = 0.02;
-  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'];
+  const TWO_KEY = 'sloprock-two', ID_KEY = 'sloprock-id', NAME_KEYS = ['sloprock-name', 'sloprock-name-2'], COLOR_KEYS = ['sloprock-color', 'sloprock-color-2'];
   const $ = id => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -77,6 +77,15 @@
   let players = [people[0], NOBODY];
   let wantTwo = false;                   // split screen is switched on
   let names = [];                        // chosen name of each slot, null = none
+  let colors = [];                       // index in COLORS of each slot, null = nobody there
+  function showLooks(m) {
+    ({ names, colors } = m);
+    people.forEach((p, slot) => {
+      const { color, chart } = COLORS[colors[slot] ?? slot];
+      p.color = color;
+      SOURCES[slot].color = chart;
+    });
+  }
   const nameOf = slot => names[slot] || `Spieler ${slot + 1}`;
   const two = () => players[1] !== NOBODY;
   const near = (p, q) => p !== q && p.active && q.active && Math.hypot(p.x - q.x, p.y - q.y) <= C.teamRadius;
@@ -171,7 +180,7 @@
     const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     let full = false;
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo, names: NAME_KEYS.map(k => stored(browser, k) || '') });
+    ws.onopen = () => send({ t: 'join', id: myId, two: wantTwo, names: NAME_KEYS.map(k => stored(browser, k) || ''), colors: COLOR_KEYS.map(k => Number(stored(browser, k) ?? NaN)) });
     ws.onmessage = e => {
       if (typeof e.data !== 'string') { receive(e.data); return; }
       const m = JSON.parse(e.data);
@@ -198,7 +207,7 @@
       queue.length = arrivals.length = 0;
       shift = null;
       delay = DELAY_MIN + DELAY_SPARE;
-      names = m.names;
+      showLooks(m);
       showVote(null);
       sentKeys.fill(0);
       wasOver = null;
@@ -244,7 +253,7 @@
     },
     replay(m) { startReplay(m); },
     chat(m) { showMessage(m); },
-    names(m) { names = m.names; updatePanel(); },
+    names(m) { showLooks(m); updatePanel(); showLook(); },
     note(m) { noteSaved(m); },
     notes(m) { noteList = m.list; drawNotes(); },
     notesChanged() { if (isOpen('notesScreen')) send({ t: 'notes' }); },
@@ -401,35 +410,51 @@
     if (floats.length > 40) floats.splice(0, floats.length - 40);
   }
 
-  /* ---------- The mountain is gone: it appears once more, and all of it is pressed into a single diamond ----------
-     First its outline draws itself, then its blocks light up, layer by layer from the top they
-     fly to one point, and there the diamond opens with a ring. Drawn over the whole window. */
-
-  const finale = { time: Infinity, parts: [], line: [] };
+  // How far the picture is off right now, in pixels. power: 0 to 1
   const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const DIAMOND = ORES[ORES.length - 1], CUT = [[0.28, 0.2], [0.72, 0.2], [0.92, 0.42], [0.5, 0.88], [0.08, 0.42]];
-  const FINALE_PARTS = 1500;                        // about this many squares stand for the mountain
+  function quake(power) {
+    if (calmMotion.matches || power <= 0) return [0, 0];
+    const t = performance.now() / 1000, far = C.quake * dpr * power;
+    return [far * (Math.sin(t * 73) * 0.6 + Math.sin(t * 117 + 1) * 0.4), far * (Math.sin(t * 89 + 2) * 0.6 + Math.sin(t * 131) * 0.4)];
+  }
+
+  /* ---------- The mountain is gone: all of it becomes "100 %" ----------
+     The mountain builds itself up once more, is sucked into one point, and bursts. Its blocks fly
+     apart and settle as "100 %", light rock on top and dark rock at the bottom, as in the mountain.
+     Then everybody who is there drops in and jumps. Drawn over the whole window. */
+
+  const finale = { time: Infinity, parts: [], rest: 1 };
+  const FINALE_PARTS = 1800;                        // about this many squares stand for the mountain
+  const BANG = 4.7, SETTLED = 6.3;                  // seconds
+  const DIGITS = (() => {
+    const one = ['.#.', '##.', '.#.', '.#.', '.#.', '.#.', '###'], zero = ['.##.', '#..#', '#..#', '#..#', '#..#', '#..#', '.##.'];
+    const percent = ['##..#', '##..#', '...#.', '..#..', '.#...', '#..##', '#..##'];
+    return one.map((line, y) => [line, zero[y], zero[y], '', percent[y]].join('.'));
+  })();
   const ease = t => t * t * (3 - 2 * t);
   const phase = (from, to) => clamp((finale.time - from) / (to - from), 0, 1);
 
   function startFinale() {
     if (calmMotion.matches) return;
-    const step = Math.max(1, Math.round(Math.sqrt(totalBlocks / FINALE_PARTS)));
-    finale.time = 0;
-    finale.step = step;
-    finale.parts = [];
-    finale.line = [];
+    const step = Math.max(1, Math.round(Math.sqrt(totalBlocks / FINALE_PARTS))), parts = [];
     let peak = H;
     for (let x = 0; x < W; x += step) {
       let top = 0;
       while (top < H && !origin[top * W + x]) top++;
       peak = Math.min(peak, top);
-      finale.line.push([x, top]);
       for (let y = H - 1 - (step >> 1); y >= top; y -= step) {
-        finale.parts.push({ x: x + 0.5, y: y + 0.5, color: blockColor(y * W + x), wait: hash(x, y, 11), turn: hash(x, y, 12) - 0.5 });
+        const i = y * W + x, wait = hash(x, y, 11);
+        // rank: from the outer layer to the core, ores anywhere
+        parts.push({ x: x + 0.5, y: y + 0.5, color: blockColor(i), wait, turn: hash(x, y, 12), rank: ore[i] ? wait * LAYERS.length : origin[i] - 1 + wait });
       }
     }
-    finale.peak = peak;
+    // As many squares per cell of the digits as there are. Those that are left over just fly away.
+    const cells = DIGITS.flatMap((line, y) => [...line].map((c, x) => c === '#' && [x, y]).filter(Boolean)), fine = Math.max(1, Math.floor(Math.sqrt(parts.length / cells.length)));
+    const goals = cells.flatMap(([x, y]) => Array.from({ length: fine * fine }, (_, k) => [x + (k % fine + 0.5) / fine, y + (Math.floor(k / fine) + 0.5) / fine]));
+    goals.sort((a, b) => a[1] - b[1]);
+    const chosen = parts.map(p => [p.turn, p]).sort((a, b) => a[0] - b[0]).slice(0, goals.length).map(([, p]) => p).sort((a, b) => a.rank - b.rank);
+    chosen.forEach((p, k) => { p.goal = goals[k]; });
+    Object.assign(finale, { time: 0, parts, step, peak, fine });
     showWindow(null);
     $('stage').classList.add('finale');
   }
@@ -439,93 +464,117 @@
   }
 
   function drawFinale() {
-    if (finale.time > C.finaleSeconds + 0.5) return;
-    const s = Math.min(vw * 0.72 / W, vh * 0.5 / (H - finale.peak)), ox = vw / 2 - W * s / 2, ground = vh * 0.78, oy = ground - H * s;
-    const cx = vw / 2, cy = vh * 0.3, unit = Math.min(vw, vh);
-    const gather = p => 2.3 + 2.2 * ((p.y - finale.peak) / (H - finale.peak)) + 0.5 * p.wait;   // when a square takes off
+    const t = finale.time;
+    if (t > C.finaleSeconds + 0.5) return;
+    const unit = Math.min(vw, vh), cx = vw / 2, cy = vh * 0.36, ground = vh * 0.78;
+    const s = Math.min(vw * 0.72 / W, vh * 0.5 / (H - finale.peak)), ox = cx - W * s / 2, oy = ground - H * s;
+    const cell = Math.min(vw * 0.62 / DIGITS[0].length, vh * 0.24 / DIGITS.length), textX = cx - DIGITS[0].length * cell / 2, textY = vh * 0.12;
+    const shown = Math.min(phase(0, 0.7), 1 - phase(C.finaleSeconds, C.finaleSeconds + 0.5)), after = t - BANG;
     ctx.save();
-    ctx.globalAlpha = Math.min(phase(0, 0.9), 1 - phase(C.finaleSeconds, C.finaleSeconds + 0.5));
+    ctx.globalAlpha = shown;
     ctx.fillStyle = '#eef3f6';
     ctx.fillRect(0, 0, vw, vh);
-    const shown = ctx.globalAlpha;
+    ctx.translate(...quake(after > 0 ? Math.exp(-after * 3.5) : Math.max(0.6 * (1 - phase(0, 0.7)), 0.5 * phase(2.2, 4.4) ** 2 * (1 - phase(4.45, 4.55)))));
 
-    // Outline and ground, from left to right
-    const drawn = ease(phase(0.4, 1.9)), count = Math.ceil(finale.line.length * drawn), left = 1 - phase(3.2, 5.2);
-    if (count > 1 && left > 0) {
-      ctx.globalAlpha = shown * left;
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.5 * dpr;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      for (const [x, top] of finale.line.slice(0, count)) ctx.lineTo(ox + x * s, oy + top * s);
-      ctx.stroke();
-    }
-
-    // The squares
-    const size = finale.step * s;
-    let landed = 0;
-    for (const p of finale.parts) {
-      const x = ox + p.x * s, y = oy + p.y * s, start = gather(p), way = phase(start, start + 1.5), seen = phase(1 + 0.9 * p.x / W + 0.3 * p.wait, 1.6 + 0.9 * p.x / W + 0.3 * p.wait);
-      if (way >= 1) { landed++; continue; }
-      if (!seen) continue;
-      const k = way * way * way, swing = Math.sin(way * Math.PI) * p.turn * unit * 0.35, z = size * (1 - 0.8 * k) * (way ? 0.86 : 1) * seen;
-      ctx.globalAlpha = shown * seen;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(lerp(x, cx, k) + swing - z / 2, lerp(y, cy, k) - Math.abs(swing) * 0.4 - z / 2, z, z);
-    }
-
-    // The diamond grows with every square that arrives, and opens when it is complete
-    const part = landed / finale.parts.length, open = phase(6.5, 7.3), ring = phase(6.5, 8.3);
-    if (part > 0) {
-      const pulse = 1 + 0.03 * Math.sin(finale.time * 14) * (1 - open), r = unit * (0.012 + 0.05 * part + 0.03 * Math.sin(open * Math.PI / 2) + 0.03 * Math.sin(open * Math.PI)) * pulse;
-      if (ring > 0 && ring < 1) {
-        ctx.strokeStyle = DIAMOND.color;
-        for (const [far, width] of [[0.75, 3], [0.5, 1.5]]) {
-          ctx.globalAlpha = shown * (1 - ring) ** 1.5;
-          ctx.lineWidth = width * dpr;
+    // The core: grows with every square that arrives, and holds its breath before it bursts
+    if (after < 0) {
+      const part = phase(2.9, 4.45), r = unit * 0.055 * Math.sqrt(part) * (1 - 0.75 * ease(phase(4.45, BANG)));
+      if (part > 0) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(t * t * 0.9);
+        for (const [size, color, alpha] of [[1.7, DIAMOND.color, 0.3], [1, DIAMOND.color, 1], [0.55, '#ffffff', 1]]) {
+          ctx.globalAlpha = shown * alpha;
+          ctx.fillStyle = color;
           ctx.beginPath();
-          ctx.arc(cx, cy, r + unit * far * (1 - (1 - ring) ** 3), 0, 7);
-          ctx.stroke();
+          ctx.roundRect(-r * size, -r * size, 2 * r * size, 2 * r * size, r * size * 0.25);
+          ctx.fill();
         }
-        // Eight fine rays
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 1.5 * dpr;
-        ctx.globalAlpha = shown * (1 - ring) ** 2;
+        ctx.restore();
+      }
+    } else if (after < 1.4) {
+      const ring = after / 1.4;
+      ctx.strokeStyle = DIAMOND.color;
+      for (const [far, width] of [[1.1, 6], [0.7, 2.5]]) {
+        ctx.globalAlpha = shown * (1 - ring) ** 1.5;
+        ctx.lineWidth = width * dpr;
         ctx.beginPath();
-        for (let n = 0; n < 8; n++) {
-          const a = n * Math.PI / 4 + Math.PI / 8, near = r * 1.5 + unit * 0.1 * ring, end = near + unit * 0.05 * Math.sin(ring * Math.PI);
-          ctx.moveTo(cx + Math.cos(a) * near, cy + Math.sin(a) * near);
-          ctx.lineTo(cx + Math.cos(a) * end, cy + Math.sin(a) * end);
-        }
+        ctx.arc(cx, cy, unit * far * (1 - (1 - ring) ** 3), 0, 7);
         ctx.stroke();
       }
-      ctx.globalAlpha = shown;
-      drawGem(cx, cy, r);
+    }
+
+    const size = finale.step * s;
+    for (const p of finale.parts) {
+      let x = ox + p.x * s, y = oy + p.y * s, z = size, alpha = 1;
+      if (after < 0) {
+        // Falls into place, column by column, and later leaves from the top in a spiral
+        const at = 0.3 + 0.8 * p.x / W + 0.2 * p.wait, seen = phase(at, at + 0.35), start = 1.9 + 1.1 * (p.y - finale.peak) / (H - finale.peak) + 0.3 * p.wait, way = phase(start, start + 1.15);
+        if (!seen || way >= 1) continue;
+        y -= (1 - ease(seen)) * unit * 0.12;
+        alpha = seen;
+        if (way) {
+          const k = way * way, r = Math.hypot(x - cx, y - cy) * (1 - k), a = Math.atan2(y - cy, x - cx) + k * (2.6 + p.turn);
+          x = cx + Math.cos(a) * r;
+          y = cy + Math.sin(a) * r;
+          z *= 1 - 0.75 * k;
+        }
+      } else {
+        const a = p.turn * 911 % 7, out = 1 - Math.exp(-after * 4), far = unit * (0.15 + 0.55 * p.wait) * out;
+        x = cx + Math.cos(a) * far * 1.5;
+        y = cy + Math.sin(a) * far;
+        if (p.goal) {
+          const at = BANG + 0.35 + 0.35 * p.wait, k = ease(phase(at, SETTLED - 0.35 + 0.35 * p.wait)), wave = phase(SETTLED + 0.2 + p.goal[0] * 0.03, SETTLED + 0.6 + p.goal[0] * 0.03);
+          const goal = cell / finale.fine;
+          x = lerp(x, textX + p.goal[0] * cell, k);
+          y = lerp(y, textY + p.goal[1] * cell - Math.sin(wave * Math.PI) * cell * 0.45, k);
+          z = lerp(size, goal * 0.9, k);
+        } else {
+          y += after * after * unit * 0.35;
+          alpha = 1 - clamp(after / 1.3, 0, 1);
+          if (!alpha) continue;
+        }
+      }
+      ctx.globalAlpha = shown * alpha;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(x - z / 2, y - z / 2, z, z);
+    }
+
+    drawTeam(shown, unit);
+    if (after > 0 && after < 0.5) {
+      ctx.globalAlpha = shown * 0.9 * (1 - after / 0.5) ** 2;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-vw, -vh, 3 * vw, 3 * vh);
     }
     ctx.restore();
   }
-  // Cut diamond: the outline of the ore with its facets
-  function drawGem(cx, cy, r) {
-    const P = ([x, y]) => [cx + (x - 0.5) * r * 2.3, cy + (y - 0.52) * r * 2.3];
-    const area = (points, color) => {
-      ctx.fillStyle = color;
+  // Everybody drops in below, side by side, and then they jump one after the other
+  function drawTeam(shown, unit) {
+    const crowd = people.filter(p => p.active), foot = vh * 0.88, w = unit * 0.06, h = w * PH / PW, gap = Math.min(w * 2.6, vw * 0.9 / crowd.length);
+    ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.round(clamp(gap * 0.15, 10 * dpr, 16 * dpr))}px Bahnschrift, "DIN Alternate", system-ui, sans-serif`;
+    crowd.forEach((p, k) => {
+      const at = SETTLED - 0.5 + 0.12 * k, fall = phase(at, at + 0.5), since = finale.time - at - 0.5;
+      if (!fall) return;
+      // Once landed: a small bounce, then a jump every 1.2 seconds
+      const beat = since < 0 ? 0 : (since % 1.2) / 0.55, jump = beat < 1 ? Math.sin(beat * Math.PI) * h * (since < 0.55 ? 0.35 : 0.75) : 0;
+      const x = vw / 2 + (k - (crowd.length - 1) / 2) * gap, y = foot - jump - (1 - fall * fall) * vh * 0.9, squash = since > 0 && beat > 1 && beat < 1.25 ? 0.88 : 1;
+      ctx.globalAlpha = shown;
+      ctx.fillStyle = p.color;
       ctx.beginPath();
-      for (const p of points) ctx.lineTo(...P(p));
-      ctx.closePath();
+      ctx.roundRect(x - w / 2, y - h * squash, w, h * squash, w * 0.22);
       ctx.fill();
-    };
-    const [a, b, c, d, e] = CUT, m = [0.36, 0.42], n = [0.64, 0.42], top = [0.5, 0.2];
-    area([a, b, c, d, e], DIAMOND.color);
-    area([a, m, e], '#d9fbff');
-    area([a, top, m], '#b6f7ff');
-    area([m, top, n], '#ffffff');
-    area([n, c, d], '#4fd3e6');
-    area([b, c, n], '#6fe0f0');
-    area([e, m, d], '#6fe6f5');
+      ctx.fillStyle = INK;
+      for (const side of [-1, 1]) ctx.fillRect(x + side * w * 0.17 - w * 0.08, y - h * squash * 0.68, w * 0.16, w * 0.24);
+      if (since < 0) return;
+      ctx.globalAlpha = shown * Math.min(1, since * 3);
+      ctx.fillText(nameOf(p.slot), x, foot + 26 * dpr);
+    });
   }
 
   /* ---------- Colours ---------- */
 
+  const DIAMOND = ORES[ORES.length - 1];
   const SKY = '#d9e3ea', GHOST = '#c6d3dc', GROUND = '#aebdc9', GROUND_TOP = '#9aacb9';
   const ORE = '#6fe0e4', SEEKER = '#ff3030', GOLD = '#ffd23f', INK = '#16242f';
   const rgb = (c, f) => `rgb(${c.map(v => clamp(Math.round(v * f), 0, 255)).join()})`;
@@ -600,7 +649,7 @@
   function render() {
     const s = cam.s;
     if (cam.k <= 0) {
-      drawView(cam.x, cam.y, 0, vw, s);
+      drawShaken(cam.x, cam.y, 0, vw, s);
       drawFinale();
       return;
     }
@@ -608,7 +657,7 @@
     for (let side = 0; side < 2; side++) {
       const who = side === 0 ? cam.left : 1 - cam.left, own = cam.own[who];
       const jointX = cam.x + (side ? 1 : -1) * vw / 4 / s, width = side ? vw - half : half;
-      drawView(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), side * half, width, s);
+      drawShaken(lerp(jointX, own.x, k), lerp(cam.y, own.y, k), side * half, width, s);
       if (cam.flash > 0) drawGlow(side * half, width, players[who].color, cam.flash);
     }
     ctx.globalAlpha = k;
@@ -616,6 +665,32 @@
     ctx.fillRect(half - 2 * dpr, 0, 4 * dpr, vh);
     ctx.globalAlpha = 1;
     drawFinale();
+  }
+
+  /* A view while an orbital strike comes down: everybody feels it, the closer the more. Where the beam
+     is out of sight, the edge glows on that side. */
+  function drawShaken(cx, cy, left, width, s) {
+    const power = orbitalPower();
+    if (!power) { drawView(cx, cy, left, width, s); return; }
+    const { dx, dy } = orbitalPath(H, orbital.y, orbital.angle), off = orbital.x + dx / dy * (cy - orbital.y) - cx, sight = width / 2 / s;
+    const near = 1 - 0.6 * clamp((Math.abs(off) - sight) / 150, 0, 1), [qx, qy] = quake(power * near);
+    drawView(cx + qx / s, cy + qy / s, left, width, s);
+    const hit = orbitalTime() - C.orbitalCharge;
+    if (Math.abs(off) <= sight) drawGlow(left, width, C.orbitalColor, Math.min(1, power * 1.2));
+    else {
+      const from = off < 0 ? left : left + width, g = ctx.createLinearGradient(from, 0, from + (off < 0 ? 1 : -1) * width * 0.3, 0);
+      g.addColorStop(0, C.orbitalColor + 'a0');
+      g.addColorStop(1, C.orbitalColor + '00');
+      ctx.globalAlpha = Math.max(hit < 0 ? 0.5 * power / 0.2 : 0, power) * near;
+      ctx.fillStyle = g;
+      ctx.fillRect(left, 0, width, vh);
+    }
+    if (hit > 0 && hit < 0.4 && !calmMotion.matches) {   // the moment it starts
+      ctx.globalAlpha = 0.6 * near * (1 - hit / 0.4) ** 2;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(left, 0, width, vh);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Each half glows from its edge in the colour of its player
@@ -1238,6 +1313,14 @@
     g.restore();
   }
 
+  // How violent it is right now: a tremble while it charges, then everything until it has faded
+  function orbitalPower() {
+    const t = orbital ? orbitalTime() : -1;
+    if (t < 0) return 0;
+    if (t < C.orbitalCharge) return 0.2 * (t / C.orbitalCharge) ** 2;
+    return 1 - clamp((t - C.orbitalCharge - C.orbitalBurn) / C.orbitalFade, 0, 1);
+  }
+
   function fireOrbital() {
     if (orbitalReady() && send({ t: 'orbital', p: 0, x: aim.x, y: aim.y, angle: aim.angle })) aim.fired = true;
   }
@@ -1246,6 +1329,11 @@
       orbital = null;
       if (aim.fired && isOpen('orbital')) showWindow(null);   // seen how it hits, back to the game
       aim.fired = false;
+    }
+    const burn = orbital ? (orbitalTime() - C.orbitalCharge) / C.orbitalBurn : 0;
+    if (burn > 0 && burn < 1) {   // rubble around the tip, if somebody here can see it
+      const { dx, dy, from, to } = orbitalPath(H, orbital.y, orbital.angle), along = lerp(from, to, burn), x = orbital.x + dx * along, y = orbital.y + dy * along;
+      if (players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * C.orbitalWidth, y, GROUND_TOP, 5);
     }
     if (!isOpen('orbital')) { aim.keys.clear(); return; }
     // A short press moves by about a block, holding gets faster
@@ -1259,8 +1347,9 @@
 
   function drawAim() {
     const [w, h] = fitCanvas(aimMap), g = aimCtx, rows = H + AIM_SKY + 6, s = Math.min(w / W, h / rows);
-    const ox = Math.round((w - W * s) / 2), oy = Math.round((h - rows * s) / 2) + AIM_SKY * s, X = x => ox + x * s, Y = y => oy + y * s;
-    aim.view = { ox, oy, s };
+    const middle = Math.round((w - W * s) / 2), sky = Math.round((h - rows * s) / 2) + AIM_SKY * s;
+    aim.view = { ox: middle, oy: sky, s };
+    const [qx, qy] = quake(orbitalPower() * 0.6), ox = middle + qx, oy = sky + qy, X = x => ox + x * s, Y = y => oy + y * s;
     g.clearRect(0, 0, w, h);
     g.imageSmoothingEnabled = s < 1;
     g.drawImage(mapLayer, ox, Y(MAP_TOP), W * s, (H - MAP_TOP) * s);
@@ -1345,17 +1434,23 @@
     for (const x of [10, 19]) svg('rect', { x, y: 11, width: 4.5, height: 7, fill: INK }, e);
     return e;
   }
-  // One place per slot. Those at this browser have a field for the name instead of only the name.
+  const paint = (figure, color) => { if (figure.firstChild.getAttribute('fill') !== color) figure.firstChild.setAttribute('fill', color); };
+  function pencil(label) {
+    const b = document.createElement('button'), icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, b);
+    svg('path', { d: 'M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5zM14.5 6l3 3' }, icon);
+    b.type = 'button';
+    b.className = 'pencil';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    return b;
+  }
+  // One place per slot. Those at this browser have a pencil next to the name.
   function buildLobby() {
     PLAYERS.forEach(({ color }, slot) => {
-      const li = document.createElement('li'), name = document.createElement('span'), input = document.createElement('input'), state = document.createElement('small');
-      input.type = 'text';
-      input.autocomplete = 'off';
-      input.setAttribute('aria-label', 'Euer Name');
+      const li = document.createElement('li'), name = document.createElement('span'), edit = pencil('Name und Farbe ändern'), state = document.createElement('small');
       const mine = () => players.findIndex(p => p.slot === slot);
-      nameField(input, mine);
-      input.addEventListener('focus', () => { voter = Math.max(0, mine()); updateVote(); });
-      li.append(figure(color), name, input, state);
+      edit.addEventListener('click', () => openLook(mine(), li));
+      li.append(figure(color), name, edit, state);
       li.addEventListener('click', () => { if (mine() >= 0) { voter = mine(); updateVote(); } });
       $('lobby').append(li);
     });
@@ -1368,7 +1463,6 @@
       if (!$('chatForm').hidden) closeChat();
       showWindow('newGame');
     } else if (!vote && before) {
-      if ($('newGame').contains(document.activeElement)) document.activeElement.blur();   // keeps a name that is being typed
       showWindow(null);
     }
     updateVote();
@@ -1378,22 +1472,21 @@
     const crowd = people.filter(p => p.active || players.includes(p)), missing = crowd.filter(p => !vote.votes[p.slot]);
     if (!two()) voter = 0;
     [...$('lobby').children].forEach((li, slot) => {
-      const [, name, input, state] = li.children, p = players.findIndex(q => q.slot === slot), map = MAPS.find(m => m.id === vote.votes[slot]);
+      const [shape, name, edit, state] = li.children, p = players.findIndex(q => q.slot === slot), map = MAPS.find(m => m.id === vote.votes[slot]);
       li.hidden = !crowd.includes(people[slot]);
       li.classList.toggle('turn', two() && p === voter);
-      name.hidden = p >= 0;
-      input.hidden = p < 0;
+      paint(shape, people[slot].color);
+      edit.hidden = p < 0;
       setText(name, nameOf(slot));
       setText(state, map ? map.name : two() && p === voter ? 'wählt jetzt' : 'überlegt noch');
-      if (p >= 0) showName(input, p);
     });
     const counts = MAPS.map(m => vote.votes.filter(v => v === m.id).length), most = Math.max(...counts), own = players[voter];
     [...$('mapChoice').children].forEach((el, k) => {
       el.setAttribute('aria-pressed', String(vote.votes[own.slot] === MAPS[k].id));
-      const list = vote.votes.map((v, slot) => v === MAPS[k].id ? slot : -1).filter(slot => slot >= 0), row = el.lastChild;
-      if (row.dataset.list === list.join()) return;
-      row.dataset.list = list.join();
-      row.replaceChildren(...list.map(slot => figure(PLAYERS[slot].color)), list.length ? `${list.length} ${list.length === 1 ? 'Stimme' : 'Stimmen'}` : '');
+      const list = vote.votes.map((v, slot) => v === MAPS[k].id ? slot : -1).filter(slot => slot >= 0), row = el.lastChild, state = list.map(slot => slot + people[slot].color).join();
+      if (row.dataset.list === state) return;
+      row.dataset.list = state;
+      row.replaceChildren(...list.map(slot => figure(people[slot].color)), list.length ? `${list.length} ${list.length === 1 ? 'Stimme' : 'Stimmen'}` : '');
     });
     const tie = most > 0 && counts.filter(n => n === most).length > 1;
     const waiting = missing.length === 1 && players.includes(missing[0]) && !two() ? 'Klickt auf eine Karte, um abzustimmen.'
@@ -1450,7 +1543,7 @@
       setText(cells[k][0], short(v));
       setText(cells[k][1], total ? pct(v / total) : '0 %');
       rowsOf[k].hidden = !listed(k, v);
-      if (k < FROM_DRONES) setText(titles[k], nameOf(k));
+      if (k < FROM_DRONES) { setText(titles[k], nameOf(k)); titles[k].previousSibling.style.background = SOURCES[k].color; }
     });
 
     const g = chartCtx;
@@ -1664,6 +1757,7 @@
 
   function showWindow(id) {
     if (vote) id = 'newGame';   // stays until the vote is over
+    closeLook();
     for (const [win, button] of Object.entries(WINDOWS)) {
       $(win).hidden = win !== id;
       if (button) $(button).setAttribute('aria-expanded', String(win === id));
@@ -1761,13 +1855,13 @@
     $('chat').classList.remove('open');
     chatInput.blur();
   }
-  function addMessage({ slot, name, text }, old) {
+  function addMessage({ slot, color, name, text }, old) {
     const li = document.createElement('li');
     if (slot === null) li.className = 'note';
     else {
       const key = document.createElement('i'), who = document.createElement('b');
       key.className = 'person';
-      key.style.background = PLAYERS[slot].color;
+      key.style.background = COLORS[color ?? slot].color;
       who.textContent = name;
       li.append(key, who, ' ');
     }
@@ -1823,6 +1917,69 @@
     });
   }
   NAME_KEYS.forEach((_, p) => nameField($(`nameInput${p + 1}`), () => p));
+
+  /* ---------- Name and colour of the own character: small window at the pencil ---------- */
+
+  const look = $('look'), lookInput = $('lookName');
+  let looking = -1;   // whose: 0 or 1, -1 = closed
+  nameField(lookInput, () => looking);
+  lookInput.addEventListener('keydown', e => { if (!e.isComposing && ['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) closeLook(); });
+  COLORS.forEach((_, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.append(figure('#000000'));
+    b.addEventListener('click', () => {
+      keep(browser, COLOR_KEYS[looking], String(i));
+      send({ t: 'color', p: looking, color: i });
+    });
+    $('lookColors').append(b);
+  });
+  function openLook(p, anchor) {
+    if (p < 0) return;
+    if (looking === p) { closeLook(); return; }
+    closeLook();
+    looking = p;
+    releaseKeys();
+    look.hidden = false;
+    lookInput.value = ownNames[p];
+    showLook();
+    const at = anchor.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = look;
+    look.style.left = `${clamp(at.left, 8, Math.max(8, innerWidth - w - 8))}px`;
+    look.style.top = `${at.bottom + 6 + h < innerHeight ? at.bottom + 6 : Math.max(8, at.top - 6 - h)}px`;
+    lookInput.focus();
+    lookInput.select();
+  }
+  function closeLook() {
+    if (looking < 0) return;
+    if (look.contains(document.activeElement)) document.activeElement.blur();
+    rename(looking, lookInput.value);
+    looking = -1;
+    look.hidden = true;
+  }
+  // Colours of the others cannot be taken
+  function showLook() {
+    if (looking < 0) return;
+    if (looking && !two()) { closeLook(); return; }
+    const slot = players[looking].slot;
+    lookInput.placeholder = `Spieler ${slot + 1}`;
+    [...$('lookColors').children].forEach((b, i) => {
+      const owner = colors.findIndex((c, k) => c === i && k !== slot);
+      paint(b.firstChild, COLORS[i].color);
+      b.disabled = owner >= 0;
+      b.setAttribute('aria-pressed', String(colors[slot] === i));
+      b.setAttribute('aria-label', `Farbe ${i + 1}${owner >= 0 ? `, hat ${nameOf(owner)}` : ''}`);
+      b.title = owner >= 0 ? `Hat schon ${nameOf(owner)}` : '';
+    });
+  }
+  $('lookDone').addEventListener('click', closeLook);
+  look.addEventListener('keydown', e => { if (e.code === 'Escape') { e.stopPropagation(); closeLook(); } });
+  addEventListener('pointerdown', e => { if (looking >= 0 && !look.contains(e.target) && !e.target.closest('.pencil')) closeLook(); });
+  [1, 2].forEach(n => {
+    const edit = pencil('Name und Farbe ändern');
+    edit.id = `lookButton${n}`;
+    edit.addEventListener('click', () => openLook(n - 1, edit));
+    $(`nameInput${n}`).after(edit);
+  });
 
   /* ---------- Developer notes: the server adds time, position and progress and writes them to a file ---------- */
 
@@ -2052,13 +2209,13 @@
     $('colorOne').style.background = players[0].color;
     $('colorTwo').style.background = players[1].color;
     $('colorTwo').hidden = !second;
-    $('nameInput2').hidden = !second;
+    $('nameInput2').hidden = $('lookButton2').hidden = !second;
     showName($('nameInput1'), 0);
     showName($('nameInput2'), 1);
     // The address others need. "localhost" only works on the computer of the server itself.
     const here = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     setText($('address'), here ? address || location.origin : location.origin);
-    const list = crowd.map(p => p.slot + nameOf(p.slot)).join();
+    const list = crowd.map(p => p.slot + p.color + nameOf(p.slot)).join();
     if ($('crowd').dataset.list === list) return;
     $('crowd').dataset.list = list;
     $('crowd').textContent = '';

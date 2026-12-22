@@ -6,7 +6,7 @@
    A change is { path: value }. Only paths listed here can be written, whatever a browser sends. */
 const TUNING = (() => {
   const fields = new Map();   // path -> { path, tab, label, info, type, min, max, int, unit, standard, spot }
-  const TABLES = { CONFIG, LAYERS, ORES, TOOLS, PLAYERS, SOURCES };
+  const TABLES = { CONFIG, LAYERS, ORES, TOOLS, PLAYERS, MORE_COLORS, SOURCES };
   const byId = { UPGRADES, MAPS };
 
   // Where a path like UPGRADES.laser.needs.1 lives: [object, key]
@@ -71,6 +71,7 @@ const TUNING = (() => {
     ['droneStep', 'Drohnen: Grubentiefe', 'Bl.', 1, 100, 'So viel tiefer als die Nachbarspalte graben Drohnen mit Zielsuche höchstens.', true],
   ]);
   numbers('display', [
+    ['quake', 'Wackeln: Stärke', 'px', 0, 60, 'Beim Orbitalschlag und am Ende des Spiels. 0 = kein Wackeln.'],
     ['splitFlash', 'Splitscreen: Leuchten', 's', 0.05, 20, 'So lange leuchtet der Rand beim Teilen.'],
     ['mapMaxBlock', 'Karte: größter Zoom', 'px pro Block', 2, 100, 'Größe eines Blocks beim nächsten Zoom.'],
     ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen. In dieser Zeit rücken sie fünfmal weiter.'],
@@ -92,6 +93,10 @@ const TUNING = (() => {
   PLAYERS.forEach((_, i) => {
     add('display', `PLAYERS.${i}.color`, `Spieler ${i + 1}`, 'Farbe der Figur.', { type: 'color' });
     add('display', `PLAYERS.${i}.chart`, `Spieler ${i + 1}, Einnahmen`, 'Farbe in der Einnahmen-Grafik.', { type: 'color' });
+  });
+  MORE_COLORS.forEach((_, i) => {
+    add('display', `MORE_COLORS.${i}.color`, `Farbe zur Auswahl ${i + 1}`, 'Können sich Spieler für ihre Figur aussuchen.', { type: 'color' });
+    add('display', `MORE_COLORS.${i}.chart`, `Farbe zur Auswahl ${i + 1}, Einnahmen`, 'Farbe in der Einnahmen-Grafik.', { type: 'color' });
   });
   SOURCES.forEach((s, i) => { if (i >= PLAYERS.length) add('display', `SOURCES.${i}.color`, `${s.name}, Einnahmen`, 'Farbe in der Einnahmen-Grafik.', { type: 'color' }); });
   TOOLS.forEach((t, i) => {

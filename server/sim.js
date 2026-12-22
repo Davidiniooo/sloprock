@@ -402,11 +402,19 @@ module.exports = function createGame(saved) {
   /* ---------- Drones ---------- */
 
   const drones = [];
+  let kept = new Set();   // columns drones leave alone, because somebody is above their topmost block
+
+  function keepFooting() {
+    kept = new Set();
+    for (const p of present()) {
+      for (let x = Math.max(0, Math.floor(p.x - HW)); x <= p.x + HW && x < W; x++) if (colTop[x] > Math.floor(p.y)) kept.add(x);
+    }
+  }
 
   function syncDrones() {
     const home = present()[0] || players[0];
     while (drones.length < S.droneCount) {
-      drones.push({ x: home.x, y: home.y - 2, tx: -1, ty: -1, cool: 0, phase: Math.random() * 6, shot: false, shotX: -1, shotY: -1 });
+      drones.push({ x: home.x, y: home.y - 2, tx: -1, ty: -1, cool: 0, rest: 0, phase: Math.random() * 6, shot: false, shotX: -1, shotY: -1 });
     }
     drones.length = S.droneCount;
   }
@@ -422,7 +430,7 @@ module.exports = function createGame(saved) {
     let best = 0, tx = -1, top = H;
     for (let x = Math.max(0, Math.ceil(d.x - r)); x < W && x <= d.x + r; x++) {
       const y = colTop[x], dist = Math.hypot(x + 0.5 - d.x, y - 1.6 - d.y);
-      if (y >= H || dist > r || taken.has(x)) continue;
+      if (y >= H || dist > r || taken.has(x) || kept.has(x)) continue;
       if (y - Math.min(x ? colTop[x - 1] : H, x < W - 1 ? colTop[x + 1] : H) >= C.droneStep) continue;
       const i = y * W + x, pay = baseValue(i) / Math.ceil(hp[i] / power);
       if (pay > best || (pay === best && y < top)) { best = pay; tx = x; top = y; }
@@ -441,14 +449,14 @@ module.exports = function createGame(saved) {
     if (d.tx >= 0) { d.ty = colTop[d.tx]; return; }
     for (let n = 0; n < 14; n++) {
       const x = clamp(Math.round(d.x + (Math.random() - 0.5) * 2 * C.droneSight), 0, W - 1);
-      if (colTop[x] >= H || taken.has(x)) continue;
+      if (colTop[x] >= H || taken.has(x) || kept.has(x)) continue;
       const score = hp[colTop[x] * W + x] * (6 + Math.abs(x - d.x));
       if (score < best) { best = score; d.tx = x; }
     }
     if (d.tx < 0) {   // the nearest column, if possible one that is free
       for (let x = 0; x < W; x++) {
         const way = Math.abs(x - d.x) + (taken.has(x) ? W : 0);
-        if (colTop[x] < H && way < best) { best = way; d.tx = x; }
+        if (colTop[x] < H && !kept.has(x) && way < best) { best = way; d.tx = x; }
       }
     }
     d.ty = d.tx < 0 ? -1 : colTop[d.tx];
@@ -458,7 +466,11 @@ module.exports = function createGame(saved) {
     d.phase += dt * 3;
     d.cool = Math.max(-dt, d.cool - dt);
     if (won) return;
-    if (d.tx < 0 || !minable(d.tx, d.ty)) pickDroneTarget(d);
+    if (d.tx < 0 || !minable(d.tx, d.ty) || kept.has(d.tx)) {
+      if (tick < d.rest) return;
+      pickDroneTarget(d);
+      if (d.tx < 0) d.rest = tick + 15;   // nothing to do right now: looking everywhere takes time, so not in every step
+    }
     if (d.tx < 0) return;
     const gx = d.tx + 0.5, gy = d.ty - 1.6 + Math.sin(d.phase) * 0.12;
     const dx = gx - d.x, dy = gy - d.y, dist = Math.hypot(dx, dy);
@@ -576,6 +588,7 @@ module.exports = function createGame(saved) {
     updateTeam();
     for (const p of players) if (p.active) updatePlayer(p, STEP);
     keepVisible();
+    keepFooting();
     for (const d of drones) updateDrone(d, STEP);
     updateOrbital(STEP);
     if (tick % PROTOCOL.TICKS) return;
