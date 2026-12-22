@@ -465,7 +465,6 @@ button:disabled { opacity: .45; cursor: default; }
 #tuneLegend i { display: inline-block; width: 14px; height: 2px; margin: 0 6px 0 0; vertical-align: middle; background: var(--ink); }
 #tuneLegend i + i { margin-left: 12px; background: #9fb1be; }
 #tuneRun input[type="range"] { width: 100%; margin: 0; accent-color: var(--ink); }
-#tuneRun #tuneStage { width: calc(100% - 30px); margin-left: 31px; }   /* right below the curve it belongs to */
 #editor footer { display: flex; align-items: center; gap: 14px; min-height: 34px; padding-top: 8px; border-top: 1px solid var(--line); }
 #tuneRange { position: fixed; z-index: 5; padding: 5px 9px; border-radius: 4px; background: var(--ink); color: #fff; pointer-events: none; white-space: nowrap; }
 #tuneHelp { flex: 1; color: var(--muted); font-size: 15px; }

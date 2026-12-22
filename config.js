@@ -216,7 +216,9 @@ function orbitalCells({ W, H }, x, y, angle, width) {
      mul     from * step ^ level
      unlock  like add, but 0 on level 0
    show(value, level) is its text.
-   The prices are tuned so that a whole mountain roughly pays for every level there is.
+   Few levels with a big effect each, and a price that is several times that of the level before: one
+   saves up for something instead of buying all the time. The prices are tuned with the ideal run (model.js):
+   something new about every 15 seconds for one player on the medium mountain, up to its end.
    Price of the next level = cost * growth^level, rounded to two digits (costAt).
    needs: [id, level] = locked until that other upgrade has this level.
    at: [column, row] in the skill tree. A line connects it to the upgrade in needs.
@@ -225,72 +227,72 @@ function orbitalCells({ W, H }, x, y, angle, width) {
 const UPGRADES = [
   // Mining
   { id: 'hitDamage',  group: 'Abbau', name: 'Schlagkraft',     info: 'Grundschaden pro Schlag, vor dem Werkzeug.',
-    kind: 'add', from: 1, step: 0.5, show: v => num(v),            max: 40, cost: 10,  growth: 1.42,
+    kind: 'add', from: 1, step: 2, show: v => num(v),            max: 10, cost: 10,  growth: 5.6,
     at: [3, 2], icon: 'M12 2l2.5 5.7L20.5 6l-2.3 5.8L22 16.5l-6 .2L13.5 22l-3.5-4.6-5.5 2.1L6 13.8 2 9.5l6-.8z' },
   { id: 'toolPower',  group: 'Abbau', name: 'Werkzeug',        info: 'Jede Stufe verdreifacht den Schaden.',
-    kind: 'mul', from: 1, step: 3, show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 100, growth: 6.8,
-    needs: ['hitDamage', 2], at: [3, 1], icon: 'M4 20L15 9M6 4.5C13 3.5 20.5 11 19.5 18' },
+    kind: 'mul', from: 1, step: 3, show: (v, l) => TOOLS[l].name, max: TOOLS.length - 1, cost: 120, growth: 7,
+    needs: ['hitDamage', 1], at: [3, 1], icon: 'M4 20L15 9M6 4.5C13 3.5 20.5 11 19.5 18' },
   { id: 'hitRate',    group: 'Abbau', name: 'Schlagtempo',     info: 'Schläge pro Sekunde.',
-    kind: 'mul', from: 2, step: 1.12, show: v => num(v) + ' /s',    max: 14, cost: 40,  growth: 2.6,
+    kind: 'mul', from: 2, step: 1.375, show: v => num(v) + ' /s',    max: 5, cost: 50,  growth: 17,
     needs: ['toolPower', 1], at: [2, 0], icon: 'M13.5 2L5 13.5h6L10 22l9-12h-6.5z' },
   { id: 'splash',     group: 'Abbau', name: 'Flächenschaden',  info: 'Anteil des Schadens, der die 8 Nachbarblöcke trifft.',
-    kind: 'add', from: 0, step: 0.1, show: pct,                    max: 10, cost: 2500, growth: 2.5,
+    kind: 'add', from: 0, step: 0.25, show: pct,                    max: 4, cost: 25000, growth: 7,
     needs: ['toolPower', 2], at: [4, 0], icon: 'M9 9h6v6H9zM12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22M4.5 4.5L7 7M17 17l2.5 2.5M19.5 4.5L17 7M7 17l-2.5 2.5' },
   { id: 'laser',      group: 'Abbau', name: 'Laserbohrer',     tap: 'Laserknopf halten', info: 'Leertaste halten (Spieler 2: Enter oder Num 0): brennt geradeaus durch den Stein, beliebig weit. Der Wert ist das Tempo im Vergleich zur Hacke. Mit dem Jetpack könnt ihr dabei fliegen. Jede Stufe hat ihre Farbe. Auf Stufe 5 wird der Strahl 5 Sekunden lang immer stärker.',
-    kind: 'unlock', from: 1, step: 0.25, limit: 2, show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 400000, growth: 2.2,
+    kind: 'unlock', from: 1, step: 0.25, limit: 2, show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 500000, growth: 2.6,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
   { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   tap: 'Knopf Orbitalschlag', info: 'Taste 1: Ziel und Winkel auf der Karte wählen und feuern. Der Strahl aus dem All ist 6 Blöcke breit, auf der höchsten Stufe 12, und brennt durch jedes Gestein bis zum Boden. Ihr teilt ihn euch, der Wert ist die Ladezeit.',
-    kind: 'unlock', from: 140, step: -20, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 5, cost: 1000000, growth: 2,
+    kind: 'unlock', from: 160, step: -40, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 3, cost: 1000000, growth: 5,
     needs: ['toolPower', 4], at: [4, 1], icon: 'M12 2v11M8 2l4 4 4-4M5 13.5l2.5 2M19 13.5l-2.5 2M3 21h18M9 18l3-3 3 3' },
 
   // Player
   { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',
-    kind: 'add', from: 5, step: 0.7, show: v => num(v) + ' Bl./s', max: 12, cost: 25,  growth: 2.6,
+    kind: 'add', from: 5, step: 2.1, show: v => num(v) + ' Bl./s', max: 4, cost: 250,  growth: 12,
     needs: ['hitDamage', 1], at: [2, 2], icon: 'M5 5l7 7-7 7M12 5l7 7-7 7' },
   { id: 'jumpHeight', group: 'Spieler', name: 'Sprunghöhe',    info: 'Sprunghöhe in Blöcken.',
-    kind: 'add', from: 2.2, step: 0.6, show: v => num(v) + ' Bl.',   max: 8,  cost: 40,  growth: 3.5,
+    kind: 'add', from: 2.2, step: 1.2, show: v => num(v) + ' Bl.',   max: 4,  cost: 60,  growth: 14,
     needs: ['moveSpeed', 1], at: [1, 2], icon: 'M12 17V3.5M6 9.5l6-6 6 6M5 21h14' },
   { id: 'reach',      group: 'Spieler', name: 'Reichweite',    info: 'So viele Blöcke weit reicht ein Schlag.',
-    kind: 'add', from: 1, step: 1, show: v => num(v) + ' Bl.',   max: 4,  cost: 200, growth: 12,
-    needs: ['moveSpeed', 2], at: [1, 3], icon: 'M2 12h20M6.5 7.5L2 12l4.5 4.5M17.5 7.5L22 12l-4.5 4.5' },
+    kind: 'add', from: 1, step: 2, show: v => num(v) + ' Bl.',   max: 2,  cost: 2000, growth: 40,
+    needs: ['moveSpeed', 1], at: [1, 3], icon: 'M2 12h20M6.5 7.5L2 12l4.5 4.5M17.5 7.5L22 12l-4.5 4.5' },
   { id: 'jetpack',    group: 'Spieler', name: 'Jetpack',       info: 'Hoch gedrückt halten zum Fliegen. Wert ist das Flugtempo in jede Richtung.',
-    kind: 'unlock', from: 8, step: 4, show: v => v ? num(v) + ' Bl./s' : 'keins', max: 4, cost: 5000000, growth: 1.7,
-    needs: ['jumpHeight', 4], at: [0, 2], icon: 'M12 2c3.5 3 4.5 7 4.5 11h-9C7.5 9 8.5 5 12 2zM7.5 10L4 16h4M16.5 10l3.5 6h-4M10 17v4M14 17v4' },
+    kind: 'unlock', from: 8, step: 8, show: v => v ? num(v) + ' Bl./s' : 'keins', max: 2, cost: 6000000, growth: 5,
+    needs: ['jumpHeight', 2], at: [0, 2], icon: 'M12 2c3.5 3 4.5 7 4.5 11h-9C7.5 9 8.5 5 12 2zM7.5 10L4 16h4M16.5 10l3.5 6h-4M10 17v4M14 17v4' },
   { id: 'jetTank',    group: 'Spieler', name: 'Jetpack-Tank',  info: 'So viele Sekunden könnt ihr am Stück fliegen. Ganz ausgebaut reicht es vom Shop bis zum Gipfel.',
-    kind: 'add', from: 1.5, step: 3.5, show: v => num(v) + ' s', perMap: true, max: 8,  cost: 500000, growth: 1.3,
+    kind: 'add', from: 1.5, step: 9.5, show: v => num(v) + ' s', perMap: true, max: 3,  cost: 1000000, growth: 2.5,
     needs: ['jetpack', 1], at: [0, 1], icon: 'M7 7h10v14H7zM10 7V3h4v4M7 14h10' },
   { id: 'jetCharge',  group: 'Spieler', name: 'Tank-Ladezeit', info: 'So viele Sekunden dauert es, bis ein leerer Tank wieder voll ist.',
-    kind: 'mul', from: 5, step: 0.85, show: v => num(v) + ' s',     max: 8,  cost: 500000, growth: 1.3,
+    kind: 'mul', from: 5, step: 0.65, show: v => num(v) + ' s',     max: 3,  cost: 1000000, growth: 2.5,
     needs: ['jetpack', 1], at: [0, 3], icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 2.5V8h-5.5' },
 
   // Economy
   { id: 'valueMult',  group: 'Wirtschaft', name: 'Blockwert',  info: 'Multiplikator auf den Wert jedes Blocks.',
-    kind: 'add', from: 1, step: 0.25, show: v => '× ' + num(v, 2),  max: 40, cost: 50,  growth: 1.37,
+    kind: 'add', from: 1, step: 1, show: v => '× ' + num(v, 2),  max: 10, cost: 80,  growth: 4.6,
     needs: ['hitDamage', 1], at: [4, 2], icon: 'M6.5 4h11L22 10 12 21 2 10zM2 10h20' },
   { id: 'luck',       group: 'Wirtschaft', name: 'Glücksfund', info: 'Chance, dass ein Block das Fünffache bringt.',
-    kind: 'add', from: 0, step: 0.03, show: pct,                    max: 10, cost: 150, growth: 3.3,
-    needs: ['valueMult', 3], at: [5, 1], icon: 'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z' },
+    kind: 'add', from: 0, step: 0.1, show: pct,                    max: 3, cost: 4000, growth: 30,
+    needs: ['valueMult', 1], at: [5, 1], icon: 'M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z' },
   { id: 'shopAnywhere', group: 'Wirtschaft', name: 'Shop überall', info: 'Einmal kaufen, danach könnt ihr an jedem Ort kaufen, nicht nur am Stand.',
     kind: 'add', from: 0, step: 1, show: v => v ? 'überall' : 'nur am Stand', max: 1, cost: 1000000, growth: 1,
-    needs: ['valueMult', 10], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
+    needs: ['valueMult', 3], at: [5, 2], icon: 'M2.5 9.5L5 4h14l2.5 5.5zM5 9.5V20h14V9.5M10 20v-6h4v6' },
   { id: 'teamBonus',  group: 'Wirtschaft', name: 'Team-Bonus', info: 'Ihr und eure Drohnen baut schneller ab, solange mindestens zwei Spieler nah beieinander sind.',
-    kind: 'add', from: 0.1, step: 0.1, show: v => '+ ' + pct(v),     max: 9,  cost: 100,  growth: 3.8,
-    needs: ['valueMult', 2], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
+    kind: 'add', from: 0.1, step: 0.3, show: v => '+ ' + pct(v),     max: 3,  cost: 500,  growth: 60,
+    needs: ['valueMult', 1], at: [5, 3], icon: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.2a3.5 3.5 0 0 1 0 6.6M17 14.3c3 .6 5 2.5 5 5.7' },
 
   // Automation
   { id: 'droneCount', group: 'Automatisierung', name: 'Drohnen',        info: 'Drohnen tragen den Berg selbstständig von oben ab.',
-    kind: 'add', from: 0, step: 1, show: v => num(v),            max: 150, cost: 200, growth: 1.062,
-    needs: ['hitDamage', 5], at: [3, 3], icon: 'M7 11h10v6H7zM12 11V7M3 7h18M9.5 17v3M14.5 17v3' },
+    kind: 'add', from: 0, step: 15, show: v => num(v),            max: 10, cost: 2000, growth: 3,
+    needs: ['hitDamage', 2], at: [3, 3], icon: 'M7 11h10v6H7zM12 11V7M3 7h18M9.5 17v3M14.5 17v3' },
   { id: 'dronePower', group: 'Automatisierung', name: 'Drohnenkraft',   info: 'Drohnenschaden als Anteil eures Schlagschadens.',
-    kind: 'add', from: 0.2, step: 0.1, show: pct,                    max: 18, cost: 5000, growth: 1.5,
+    kind: 'add', from: 0.2, step: 0.3, show: pct,                    max: 6, cost: 80000, growth: 3,
     needs: ['droneCount', 1], at: [2, 4], icon: 'M7 3h10v5H7zM12 8v7M7 21h10M8 12l4 4.5 4-4.5' },
   { id: 'droneSpeed', group: 'Automatisierung', name: 'Drohnentempo',   info: 'Schüsse pro Sekunde. Der Flug wird mit schneller.',
-    kind: 'mul', from: 1, step: 1.15, show: v => num(v) + ' /s',    max: 12, cost: 300, growth: 2.6,
+    kind: 'mul', from: 1, step: 1.4, show: v => num(v) + ' /s',    max: 5, cost: 8000, growth: 9,
     needs: ['droneCount', 1], at: [4, 4], icon: 'M11 10h10v6H11zM16 10V6M11 6h10M2 8h5M1 13h6M3 18h5' },
   { id: 'droneSense', group: 'Automatisierung', name: 'Zielsuche',      info: 'So viele eurer Drohnen nehmen immer den Block in der Umgebung, der am meisten einbringt.',
-    kind: 'add', from: 0, step: 0.2, show: pct,                    max: 5,  cost: 10000, growth: 6,
-    needs: ['droneCount', 3], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
+    kind: 'add', from: 0, step: 0.5, show: pct,                    max: 2,  cost: 40000, growth: 15,
+    needs: ['droneCount', 1], at: [3, 4], icon: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 2v6M12 16v6M2 12h6M16 12h6' },
 ];
 
 const KINDS = {

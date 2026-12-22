@@ -506,12 +506,21 @@ module.exports = function createGame(saved) {
   function save() {
     const gone = Buffer.alloc(Math.ceil(W * H / 8));
     for (let i = 0; i < W * H; i++) if (origin[i] && !block[i]) gone[i >> 3] |= 1 << (i & 7);
-    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 2, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+  }
+
+  // Saves without "levels: 2" are from when there were more, smaller levels. This many of each:
+  const FORMER = { hitDamage: 40, toolPower: 7, hitRate: 14, splash: 10, laser: 5, orbital: 5, moveSpeed: 12, jumpHeight: 8, reach: 4, jetpack: 4, jetTank: 8, jetCharge: 8,
+    valueMult: 40, luck: 10, shopAnywhere: 1, teamBonus: 9, droneCount: 150, dronePower: 18, droneSpeed: 12, droneSense: 5 };
+  // Then the level that is worth about the same, but nothing somebody has bought gets lost
+  function savedLevel(d, u) {
+    const l = d.level[u.id] | 0;
+    return clamp(d.levels === 2 || !l ? l : Math.max(1, Math.round(l / FORMER[u.id] * u.max)), 0, u.max);
   }
 
   function load(d) {
     buildWorld(d.map);
-    for (const u of UPGRADES) level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
+    for (const u of UPGRADES) level[u.id] = savedLevel(d, u);
     money = +d.money || 0;
     playTime = +d.playTime || 0;
     // If the saved mountain does not fit any more, only money and upgrades survive.

@@ -13,7 +13,7 @@ function createEditor({ send, copy, players }) {
 
   // Survives the reload after a change, also after one by somebody else
   const kept = (() => { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } })();
-  const state = { draft: {}, tab: 'upgrades', upgrade: 'hitDamage', stage: 10, players: Math.min(8, Math.max(1, players())), pace: 80, map: null, open: false, sent: false, ...kept };
+  const state = { draft: {}, tab: 'upgrades', upgrade: 'hitDamage', players: Math.min(8, Math.max(1, players())), pace: 80, map: null, open: false, sent: false, ...kept };
   const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch { /* works without */ } };
 
   const live = f => TUNING.read(f);               // the page runs with the values that apply now
@@ -34,8 +34,6 @@ function createEditor({ send, copy, players }) {
   const button = (text, onclick, props = {}) => el('button', { type: 'button', onclick, ...props }, text);
   const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
   const whole = n => Math.round(n).toLocaleString('de-DE');
-  const small = v => num(v, v < 0.1 ? 4 : v < 10 ? 2 : 0);
-  const span = t => t < 60 ? num(t, t < 10 ? 1 : 0) + ' s' : clock(t) + ' min';
   const plain = v => typeof v === 'number' ? String(+v.toPrecision(12)).replace('.', ',') : v;
   // Accepts 0,5 and 0.5, 1.000.000 and 1M
   function parse(text) {
@@ -205,7 +203,8 @@ function createEditor({ send, copy, players }) {
       el('tbody', {}, ...rows)));
   }
   const cell = (...children) => el('td', {}, ...children);
-  const at = r => r.stages[state.stage];
+  // When level l of an upgrade can be bought at the earliest
+  const soonest = (r, id, l) => { const t = r.earliest[id]?.[l - 1]; return t === undefined ? '' : t === null ? 'nie' : clock(t); };
   const upgradeOf = id => ({ ...UPGRADES.find(u => u.id === id), ...Object.fromEntries(['kind', 'from', 'step', 'max', 'cost', 'growth', 'limit'].filter(k => TUNING.fields.has(`UPGRADES.${id}.${k}`)).map(k => [k, get(`UPGRADES.${id}.${k}`)])) });
   const valueText = (u, l) => { const v = upgradeValue(u, l); try { return u.show(v, l); } catch { return num(v); } };
   const sumTo = (u, n) => { let sum = 0; for (let l = 0; l < n; l++) sum += costAt(u, l); return sum; };
@@ -221,25 +220,18 @@ function createEditor({ send, copy, players }) {
       const rows = [];
       let group = null;
       for (const { id, group: g } of UPGRADES) {
-        if (g !== group) { group = g; rows.push(el('tr', { className: 'group' }, el('th', { colSpan: 15 }, g))); }
+        if (g !== group) { group = g; rows.push(el('tr', { className: 'group' }, el('th', { colSpan: 7 }, g))); }
         const p = `UPGRADES.${id}.`, focus = () => { if (state.upgrade !== id) { state.upgrade = id; keep(); refresh(); } };
         const f = (key, props) => cell(field(p + key, { focus, label: `${upgradeOf(id).name}, ${TUNING.fields.get(p + key).label}`, ...props }));
         const pick = own(() => get(p + 'name'), 'button');
         pick.type = 'button';
         pick.addEventListener('click', focus);
-        const tr = el('tr', {}, el('th', { scope: 'row' }, pick), f('kind'), f('from'), f('step'), f('max'), f('cost'), f('growth'),
-          own(() => valueText(upgradeOf(id), upgradeOf(id).max)), own(() => short(costAt(upgradeOf(id), upgradeOf(id).max - 1))), own(() => short(sumTo(upgradeOf(id), upgradeOf(id).max))),
-          out(r => r.bought[id] ? clock(r.bought[id].first) : '–'), out(r => r.bought[id] ? `${r.bought[id].count}` : '–'),
-          out(r => String(at(r).upgrades[id].level)),
-          out(r => { const u = at(r).upgrades[id]; return u.cost === null ? 'Max' : !u.open ? 'gesperrt' : u.gain ? `+ ${num(u.gain * 100)} %` : '–'; }),
-          out(r => { const u = at(r).upgrades[id]; return u.open && u.payback ? span(u.payback) : '–'; }));
+        const tr = el('tr', {}, el('th', { scope: 'row' }, pick), f('from'), f('step'), f('max'), f('cost'), f('growth'), out(r => soonest(r, id, 1)));
         outputs.push(() => tr.classList.toggle('picked', state.upgrade === id));
         rows.push(tr);
       }
-      page.append(table(['Upgrade', ['Art', 'plus: Start + pro Stufe × Stufe. mal: Start × pro Stufe ^ Stufe. frei: wie plus, aber auf Stufe 0 gibt es nichts'], 'Start', 'Pro Stufe', 'Stufen', 'Erster Preis', 'Faktor',
-        ['Bestwert', 'Wert auf der höchsten Stufe'], ['Letzter Preis', 'Preis der höchsten Stufe'], ['Alle Stufen', 'Preis für alle Stufen zusammen'],
-        ['Zuerst', 'Wann der ideale Lauf die erste Stufe kauft'], ['Gekauft', 'So viele Stufen kauft der ideale Lauf'], ['Stufe dann', 'Stufe zum gewählten Zeitpunkt (Regler rechts)'],
-        ['Bringt', 'So viel mehr Einnahmen bringt die nächste Stufe zu diesem Zeitpunkt'], ['Zahlt sich aus', 'So lange dauert es, bis die nächste Stufe ihren Preis eingebracht hat']], rows, 'dense'));
+      page.append(table(['Upgrade', ['Start', 'Wert auf Stufe 0'], 'Pro Stufe', 'Stufen', 'Erster Preis', ['Faktor', 'So viel mal mehr kostet jede Stufe als die davor'],
+        ['Frühestens', 'So bald reicht das Geld für die erste Stufe, mit den Annahmen rechts. Die anderen Stufen stehen unter der Tabelle']], rows, 'dense'));
       const detail = el('div', { id: 'tuneDetail' });
       page.append(detail);
       let shown = null;
@@ -248,16 +240,14 @@ function createEditor({ send, copy, players }) {
           shown = state.upgrade;
           inputs = inputs.filter(i => !detail.contains(i.input));
           const u = UPGRADES.find(o => o.id === shown), p = `UPGRADES.${shown}.`, list = el('tbody');
-          const more = ['name', 'info', ...(u.limit === undefined ? [] : ['limit']), ...(u.needs ? ['needs.0', 'needs.1'] : [])];
+          const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit']), ...(u.needs ? ['needs.0', 'needs.1'] : [])];
           detail.replaceChildren(el('div', {}, el('h2', {}, u.name), ...more.map(k => line(p + k))),
-            el('div', { className: 'scroll levels' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Stufe', 'Wert', 'Preis', 'Preis bis hier'].map(t => el('th', { scope: 'col' }, t)))), list)));
+            el('div', { className: 'scroll levels' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Stufe', 'Wert', 'Preis', 'Frühestens'].map(t => el('th', { scope: 'col' }, t)))), list)));
           detail.levels = list;
         }
         const u = upgradeOf(shown), rows = [];
-        for (let l = 0, sum = 0; l <= u.max; l++) {
-          const price = l ? costAt(u, l - 1) : 0;
-          sum += price;
-          rows.push(el('tr', {}, ...[String(l), valueText(u, l), l ? short(price) : '–', l ? short(sum) : '–'].map(t => el('td', {}, t))));
+        for (let l = 0; l <= u.max; l++) {
+          rows.push(el('tr', {}, ...[String(l), valueText(u, l), l ? short(costAt(u, l - 1)) : '–', l && results.draft ? soonest(results.draft, shown, l) : '–'].map(t => el('td', {}, t))));
         }
         detail.levels.replaceChildren(...rows);
       });
@@ -265,14 +255,11 @@ function createEditor({ send, copy, players }) {
 
     rock(page) {
       page.append(el('h2', {}, 'Schichten, von außen nach innen'), table(
-        ['Name', 'Farbe', 'Ab Tiefe', 'Härte', 'Wert', 'Blöcke', 'Anteil', 'Davon Erz', ['Wert im Schnitt', 'Pro Block, mit Erz'], ['Wert zusammen', 'Vor allen Multiplikatoren'],
-          ['Schläge', 'Schläge pro Block zum gewählten Zeitpunkt (Regler rechts)'], ['Drohnenschüsse', 'Schüsse pro Block zu diesem Zeitpunkt'], ['Blöcke/s Spieler', 'Pro Spieler'], ['Blöcke/s Drohnen', 'Alle zusammen'], ['Geld/s Spieler', 'Pro Spieler, mit allen Multiplikatoren'], ['Fertig', 'Wann die Schicht im idealen Lauf weg ist']],
+        ['Name', 'Farbe', 'Ab Tiefe', 'Härte', 'Wert', 'Blöcke', 'Anteil', 'Davon Erz', ['Wert im Schnitt', 'Pro Block, mit Erz'], ['Wert zusammen', 'Vor allen Multiplikatoren']],
         LAYERS.map((_, i) => {
           const p = `LAYERS.${i}.`, f = key => cell(field(p + key, { label: `${LAYERS[i].name}, ${TUNING.fields.get(p + key).label}`, wide: key === 'name' }));
           return el('tr', {}, f('name'), f('color'), i ? f('depth') : cell('0'), f('hp'), f('value'),
-            out(r => whole(r.layers[i].count)), out(r => pct(r.layers[i].count / r.total)), out(r => num(r.layers[i].oreShare * 100) + ' %'), out(r => short(r.layers[i].meanValue)), out(r => short(r.layers[i].totalValue)),
-            out(r => short(at(r).layers[i].hits)), out(r => at(r).layers[i].droneHits ? short(at(r).layers[i].droneHits) : '–'), out(r => small(at(r).layers[i].player)), out(r => at(r).layers[i].drones ? small(at(r).layers[i].drones) : '–'),
-            out(r => short(at(r).layers[i].pay)), out(r => r.done[i] === null ? '–' : clock(r.done[i])));
+            out(r => whole(r.layers[i].count)), out(r => pct(r.layers[i].count / r.total)), out(r => num(r.layers[i].oreShare * 100) + ' %'), out(r => short(r.layers[i].meanValue)), out(r => short(r.layers[i].totalValue)));
         }), 'dense'));
       page.append(el('h2', {}, 'Erze'), el('p', {}, 'Rund 6,5 % der Blöcke sind Erz. Die Häufigkeit entscheidet, welches: 90 zu 10 heißt, neun von zehn Nestern in dieser Schicht sind das erste Erz. Härte und Wert gelten im Vergleich zum Gestein drumherum.'), table(
         ['Name', 'Farbe', 'Härte ×', 'Wert ×', ...LAYERS.map(l => [l.name, `Häufigkeit in ${l.name}`]), 'Blöcke', ['Wert zusammen', 'Vor allen Multiplikatoren'], ['Anteil am Berg', 'Am Wert des ganzen Bergs']],
@@ -299,8 +286,6 @@ function createEditor({ send, copy, players }) {
       page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), table(['', ''], [
         ['Trifft', r => `${whole(r.strike.blocks)} Blöcke, ${num(r.strike.blocks / r.total * 100)} % des Bergs`],
         ['Geld ohne Multiplikatoren', r => short(r.strike.value)],
-        ['Geld zum gewählten Zeitpunkt', r => short(r.strike.value * at(r).mult)],
-        ['Zum Vergleich: Einnahmen in dieser Zeit', r => `${short(at(r).income * r.wait)} in ${num(r.wait, 0)} s Ladezeit (höchste Stufe)`],
       ].map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show)))));
     },
 
@@ -311,11 +296,6 @@ function createEditor({ send, copy, players }) {
         ['Vom Shop zum Gipfel', r => `${whole(r.jet.up)} hoch und ${whole(r.jet.across)} quer`],
         ['Reicht das?', r => r.jet.reach >= r.jet.up + r.jet.across ? 'Ja, auch erst hoch und dann quer' : r.jet.reach >= Math.max(r.jet.up, r.jet.across) ? 'Nur auf dem schrägen, direkten Weg' : 'Nein'],
       ].map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show)))));
-      page.append(el('h2', {}, 'Kraft zum gewählten Zeitpunkt'), table(['', ''], [
-        ['Schaden pro Schlag', r => short(at(r).power)],
-        ['Schaden pro Drohnenschuss', r => at(r).dronePower ? short(at(r).dronePower) : '–'],
-        ['Geld pro Block', r => `Wert × ${num(at(r).mult, 2)}`],
-      ].map(([name, show]) => el('tr', {}, el('th', { scope: 'row' }, name), out(show)))));
     },
 
     display(page) {
@@ -323,7 +303,7 @@ function createEditor({ send, copy, players }) {
     },
 
     help(page) {
-      page.append(el('p', {}, 'So rechnet der ideale Lauf. Er kauft immer, was sich am schnellsten bezahlt macht. Echte Spieler brauchen länger, deshalb gibt es rechts den Regler für die Zeit, in der ihr wirklich abbaut. Zum Vergleichen zweier Einstellungen reicht er gut.'),
+      page.append(el('p', {}, 'So rechnet der ideale Lauf. Er kauft immer, was sich am schnellsten bezahlt macht. Echte Spieler brauchen länger, deshalb gibt es rechts den Regler für die Zeit, in der ihr wirklich abbaut. Zum Vergleichen zweier Einstellungen reicht er gut. „Frühestens“ bei den Upgrades heißt: So bald reicht das Geld, wenn ihr bis dahin gut spielt und dann nur noch dafür spart.'),
         el('dl', {}, ...modelFormulas().flatMap(([term, text]) => [el('dt', {}, term), el('dd', {}, text)])));
     },
   };
@@ -343,19 +323,7 @@ function createEditor({ send, copy, players }) {
   const FACTS = [
     ['Wert des Bergs', r => short(r.value)],
     ['Preis aller Upgrades', () => null],
-    ['Ausgegeben', r => `${short(r.spent)}, ${r.buys} Stufen`],
-    ['Bleibt übrig', r => short(r.money)],
-  ];
-  const STAGE_FACTS = [
-    ['Zeit', r => clock(at(r).t)],
-    ['Abgetragen', r => pct(1 - at(r).left.reduce((a, n) => a + n, 0) / r.total)],
-    ['Einnahmen', r => short(at(r).income) + ' /s'],
-    ['Werkzeug', r => TOOLS[at(r).level.toolPower].name],
-    ['Drohnen', r => String(at(r).level.droneCount)],
-    ['Nächster Kauf', r => {
-      const next = Object.entries(at(r).upgrades).filter(([, u]) => u.open && u.payback).sort((a, b) => a[1].payback - b[1].payback)[0];
-      return next ? `${get(`UPGRADES.${next[0]}.name`)} (${short(next[1].cost)})` : '–';
-    }],
+    ['Käufe', r => `${r.buys}, alle ${num(r.time / Math.max(1, r.buys), 0)} s`],
   ];
   function buildRun() {
     const facts = (rows, id) => {
@@ -366,7 +334,7 @@ function createEditor({ send, copy, players }) {
         return [show, now, before];
       });
     };
-    const lines = [...facts(FACTS, 'tuneFacts'), ...facts(STAGE_FACTS, 'tuneStageFacts')];
+    const lines = facts(FACTS, 'tuneFacts');
     runParts = () => {
       for (const [show, now, before] of lines) {
         const [a, b] = show === FACTS[1][1] ? pricesOfAll() : both(show);
@@ -378,7 +346,6 @@ function createEditor({ send, copy, players }) {
     for (const m of MAPS) $('tuneMaps').append(button(m.name, () => { state.map = m.id; changed(); }, { 'data-map': m.id }));
     const changed = () => { keep(); refresh(); calculateSoon(); };
     $('tunePace').addEventListener('input', () => { state.pace = +$('tunePace').value; changed(); });
-    $('tuneStage').addEventListener('input', () => { state.stage = +$('tuneStage').value; keep(); refresh(); });
   }
   let runParts = () => {};
   function pricesOfAll() {
@@ -386,7 +353,7 @@ function createEditor({ send, copy, players }) {
     return [now, now === before ? '' : before];
   }
 
-  // Income over the run, logarithmic. Dark = draft, pale = now. The vertical line is the chosen moment.
+  // Income over the run, logarithmic. Dark = draft, pale = now.
   function drawCurve() {
     const c = $('tuneCurve'), dpr = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight, g = c.getContext('2d');
     if (!w) return;
@@ -410,8 +377,6 @@ function createEditor({ send, copy, players }) {
     }
     g.textBaseline = 'alphabetic';
     for (const part of [0, 0.5, 1]) { g.textAlign = ['left', 'center', 'right'][part * 2]; g.fillText(clock(end * part), X(end * part), h - 4); }
-    g.fillStyle = '#16242f';
-    g.fillRect(Math.round(X(at(results.draft).t)), 8, 1, h - 30);
     for (const [r, color] of runs) {
       g.strokeStyle = color;
       g.lineWidth = 2;
@@ -442,7 +407,6 @@ function createEditor({ send, copy, players }) {
     for (const b of $('tuneTabs').children) b.setAttribute('aria-pressed', String(b.dataset.tab === state.tab));
     $('tunePace').value = state.pace;
     setText($('tunePaceText'), `${state.pace} %`);
-    $('tuneStage').value = state.stage;
     drawCurve();
 
     // The mountain that is played right now would be a different one

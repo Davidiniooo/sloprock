@@ -81,12 +81,31 @@ function createModel() {
     return { rates, best, outer, income: rates.reduce((a, r, i) => a + r * layers[i].meanValue, 0) * mult };
   }
 
+  const priceOf = (id, from, to) => { let sum = 0; for (let l = from; l < to; l++) sum += costAt(UPGRADES.find(o => o.id === id), l); return sum; };
+  // Levels that have to be bought for a goal, also of the upgrades it needs: id -> up to which one
+  function missingFor(goal, level) {
+    const missing = {};
+    const add = (id, to) => {
+      if (to <= Math.max(level[id], missing[id] || 0)) return;
+      missing[id] = to;
+      const { needs } = UPGRADES.find(o => o.id === id);
+      if (needs && !level[id]) add(...needs);
+    };
+    add(goal.id, goal.level);
+    return missing;
+  }
+  const priceOfAll = (missing, level) => Object.entries(missing).reduce((a, [id, to]) => a + priceOf(id, level[id], to), 0);
+
   /* Plays a whole run. Always buys what pays off fastest: saving up for it plus earning
      it back. Damage often needs several levels until a block takes one hit less, so up
      to 6 levels of the same upgrade count as one purchase.
-     Options: players, pace (1 = never stops), level, left, money (to start mid-game). */
+     Options: players, pace (1 = never stops), level, left, money (to start mid-game),
+     goal = { id, level }: get that level as early as possible and stop there,
+     keep = array that gets the situation after every purchase. */
   function simulate(options) {
     const level = { ...noLevels(), ...options.level }, left = options.left ? [...options.left] : layers.map(l => l.count);
+    // With a goal: every level that is still missing for it, also of the upgrades it needs
+    const missing = options.goal ? missingFor(options.goal, level) : {};
     const buys = [], samples = [], done = layers.map(() => null);
     let t = 0, money = options.money || 0, guard = 0;
 
@@ -112,7 +131,7 @@ function createModel() {
           cost += prices[u.id][level[u.id] + n - 1];
           S[u.id] = values[u.id][level[u.id] + n];
           const gain = work(S, left, options).income - now;
-          if (gain > now * 1e-6) gains.push({ u, cost, gain });
+          if (gain > now * 1e-6) gains.push({ u, n, cost, gain });
         }
         S[u.id] = before;
       }
@@ -127,13 +146,29 @@ function createModel() {
       return best;
     };
 
+    // On the way to a goal something else is only worth it if one gets there earlier with it
+    const chooseFor = now => {
+      const all = priceOfAll(missing, level);
+      let best = null, least = Math.max(0, all - money) / now * (1 - 1e-6);
+      for (const { u, n, cost, gain } of findGains(now)) {
+        const then = all - priceOf(u.id, level[u.id], Math.min(level[u.id] + n, missing[u.id] || 0));
+        const time = Math.max(0, cost - money) / now + Math.max(0, then - Math.max(0, money - cost)) / (now + gain);
+        if (time < least) { least = time; best = { u, cost: costAt(u, level[u.id]) }; }
+      }
+      if (best) return best;
+      const open = UPGRADES.find(u => (missing[u.id] || 0) > level[u.id] && (level[u.id] || !u.needs || level[u.needs[0]] >= u.needs[1]));
+      return { u: open, cost: costAt(open, level[open.id]) };
+    };
+
     while (left.some(n => n > 0) && guard++ < 20000) {
       const { rates, income } = work(statsOf(level), left, options);
-      const next = choose(income);
+      if (options.goal && level[options.goal.id] >= options.goal.level) return { time: t, reached: true, level, buys };
+      const next = options.goal ? chooseFor(income) : choose(income);
       if (next && money >= next.cost) {
         money -= next.cost;
         level[next.u.id]++;
         buys.push({ t, id: next.u.id, level: level[next.u.id], cost: next.cost, payback: next.payback, income });
+        if (options.keep) options.keep.push({ t, level: { ...level }, left: [...left], money, income: work(statsOf(level), left, options).income });
         continue;
       }
       samples.push({ t, income, left: [...left] });
@@ -149,10 +184,31 @@ function createModel() {
       });
     }
     samples.push({ t, income: 0, left: [...left] });
-    return { time: t, level, buys, samples, done, money };
+    return { time: t, reached: false, level, buys, samples, done, money };
   }
 
-  return { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT, layers, hits, statsOf, noLevels, powerOf, multOf, inTeam, playerRate, droneRate, work, simulate };
+  /* The earliest time one can afford each level of each upgrade, null = the mountain does not pay for it.
+     One follows the ideal run and at the best moment starts to save up only for that. */
+  function earliest(options) {
+    const start = { t: 0, level: noLevels(), left: layers.map(l => l.count), money: 0, income: work(statsOf(noLevels()), layers.map(l => l.count), options).income }, moments = [start];
+    const ideal = simulate({ ...options, keep: moments });
+    const fastest = goal => {
+      const soon = moments.filter(m => m.income > 0).map(m => ({ m, at: m.t + Math.max(0, priceOfAll(missingFor(goal, m.level), m.level) - m.money) / m.income })).sort((a, b) => a.at - b.at);
+      // The estimate does not know that rock runs out, so the best few are played
+      return Math.min(...soon.slice(0, 3).map(({ m }) => { const run = simulate({ ...options, level: m.level, left: m.left, money: m.money, goal }); return run.reached ? m.t + run.time : Infinity; }));
+    };
+    return Object.fromEntries(UPGRADES.map(u => {
+      const times = [];
+      for (let l = 1; l <= u.max; l++) {
+        const bought = ideal.buys.find(b => b.id === u.id && b.level === l);
+        const at = Math.min(bought ? bought.t : Infinity, times[l - 2] === null ? Infinity : fastest({ id: u.id, level: l }));
+        times.push(at < Infinity ? Math.max(times[l - 2] || 0, at) : null);
+      }
+      return [u.id, times];
+    }));
+  }
+
+  return { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT, layers, hits, statsOf, noLevels, powerOf, multOf, inTeam, playerRate, droneRate, work, simulate, earliest };
 }
 
 // How the model calculates, in words: [term, text]
