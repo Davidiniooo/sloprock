@@ -69,7 +69,8 @@ const CONFIG = {
   // Map
 
   // Income chart
-  historyStep: 5,         // seconds per bar. The recent ones move on five times in that time
+  historyStep: 5,         // seconds per bar
+  chartSeconds: 5,        // the open chart draws itself anew this often, so that one can read it in peace
   historyMax: 60,         // at most this many bars
 
   rateSeconds: 5,         // the income per second is the average of this time, new every second

@@ -1970,7 +1970,7 @@
       releaseKeys(buyer);   // the keys belong to the skill tree now
       if (touch) nodes.find(n => n.u === shown).node.scrollIntoView({ block: 'center', inline: 'center' });   // it may be larger than the screen
     }
-    if (id === 'incomeScreen') send({ t: 'income' });
+    if (id === 'incomeScreen') { send({ t: 'income' }); incomeWait = 0; }
     if (id === 'notesScreen') openNotes();
     if (id === 'notes') { releaseKeys(); setText($('noteState'), ''); $('noteText').focus(); }
     else if (document.activeElement === $('noteText')) $('noteText').blur();
@@ -2467,7 +2467,7 @@
     uiTime += dt;
     if (uiTime > 0.3) updatePanel();
     incomeWait += dt;
-    if (incomeWait > 1) {
+    if (incomeWait > C.chartSeconds) {
       incomeWait = 0;
       if (isOpen('incomeScreen')) send({ t: 'income' });
     }

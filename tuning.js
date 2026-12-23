@@ -75,7 +75,8 @@ const TUNING = (() => {
   numbers('display', [
     ['quake', 'Wackeln: Stärke', 'px', 0, 60, 'Beim Orbitalschlag und am Ende des Spiels. 0 = kein Wackeln.'],
     ['splitFlash', 'Splitscreen: Leuchten', 's', 0.05, 20, 'So lange leuchtet der Rand beim Teilen.'],
-    ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen. In dieser Zeit rücken sie fünfmal weiter.'],
+    ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen.'],
+    ['chartSeconds', 'Einnahmen: neu zeichnen alle', 's', 1, 60, 'So oft kommen neue Zahlen in das Diagramm.'],
     ['historyMax', 'Einnahmen: Säulen', '', 4, 200, 'So viele Säulen gibt es höchstens.', true],
     ['rateSeconds', 'Geld pro Sekunde: Schnitt', 's', 1, 60, 'Über so viele Sekunden wird gemittelt. Die Zahl ändert sich jede Sekunde.', true],
     ['finaleSeconds', 'Ende: Animation', 's', 8, 60, 'So lange dauert sie nach dem letzten Block.'],
