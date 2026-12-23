@@ -75,8 +75,9 @@ const CONFIG = {
   rateSeconds: 5,         // the income per second is the average of this time, new every second
 
   // The end: first the effect, then the time-lapse
-  finaleSeconds: 9,       // from the last block to the time-lapse
-  replaySeconds: 25,      // how long it plays
+  finaleSeconds: 9,       // length of the animation after the last block
+  replaySeconds: 25,      // length of the time-lapse
+  rebuildSeconds: 5,      // how long a new mountain takes to build itself up after the end. Until then the game stands still
   trailStep: 2,           // seconds between two recorded player positions
   trailMax: 1500,         // at most this many, then every second one is dropped
 
@@ -93,6 +94,8 @@ const MAPS = [
   { id: 'medium', name: 'Mittel', scale: 1,     info: 'Der normale Berg' },
   { id: 'large',  name: 'Groß',   scale: 3.229, info: 'Zehnmal so groß' },
 ];
+// The seed players chose for their mountain, null = the one in CONFIG
+const seedOf = v => Number.isInteger(v) && v >= 0 && v <= 999999 ? v : null;
 const mapOf = id => MAPS.find(m => m.id === id) || MAPS[1];
 
 /* Layers from the outside in. depth = distance to the surface. */

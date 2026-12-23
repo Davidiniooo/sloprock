@@ -2,15 +2,15 @@
 
 /* Calculates in the background what the values in the editor (editor.js) lead to, so that the game
    does not stutter. Has its own copy of all values, the game does not notice the draft.
-   In:  { id, changes, map, players, pace }   changes = everything that differs from config.js
+   In:  { id, changes, map, seed, players, pace }   changes = everything that differs from config.js, seed = chosen by the players or null
    Out: { id, error } or { id, result }, see calculate
    In:  { id, changes, range, starts }   range = path of a number, see TUNING.range
    Out: { id, range: [low, high] or null } */
 importScripts('config.js', 'tuning.js', 'mountain.js', 'model.js');
 
-function calculate({ changes, map, players, pace }) {
+function calculate({ changes, map, seed, players, pace }) {
   TUNING.set(changes);
-  const M = useMountain(map), model = createModel(), { layers } = model;
+  const M = useMountain(map, seed), model = createModel(), { layers } = model;
   const run = model.simulate({ players, pace });
   const all = Object.fromEntries(UPGRADES.map(u => [u.id, u.max]));
 
@@ -38,7 +38,7 @@ function calculate({ changes, map, players, pace }) {
     curve: run.samples.filter(s => s.income > 0).map(s => [s.t, s.income]),
     layers: layers.map(l => ({ count: l.count, oreShare: l.oreShare, meanValue: l.meanValue, totalValue: l.totalValue })),
     total: M.total, W: M.W, H: M.H, shape: `${M.seed}/${M.total}/${M.shape}`, value: layers.reduce((a, l) => a + l.totalValue, 0), ores,
-    maps: MAPS.map(m => { const { W, H, heights } = mountainShape(m); return { id: m.id, W, H, blocks: heights.reduce((a, h) => a + h, 0) }; }),
+    maps: MAPS.map(m => { const { W, H, heights } = mountainShape(m, seed); return { id: m.id, W, H, blocks: heights.reduce((a, h) => a + h, 0) }; }),
     // Straight up, then across, as somebody does who does not know the way
     jet: { up: M.H - top, across: Math.max(0, topX - CONFIG.shopX), reach: S.jetTank * S.jetpack, seconds: S.jetTank, speed: S.jetpack },
     strike,

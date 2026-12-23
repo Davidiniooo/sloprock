@@ -16,7 +16,8 @@
      join { id, two, names, colors }   name { p, name }   color { p, color }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
      maxAll   tune { draft, file }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
-     voteOpen   vote { p, map }   voteStart   voteCancel   (new game, see below)
+     voteOpen   vote { p, map }   voteSeed { seed }   voteStart   voteCancel   (new game, see below)
+     rebuild { seed }   (the same game goes on with a new mountain, once the old one is gone)
    Messages to the browser: hello, vote, building, map, places, names, state, orbital, income, replay, chat, note, notes,
    notesChanged, tuning, tuned, stats, full (JSON) and the binary
    ones in protocol.js.
@@ -82,7 +83,7 @@ function openGame() {
   if (!fs.existsSync(SAVE)) return createGame();
   try {
     const saved = JSON.parse(fs.readFileSync(SAVE, 'utf8'));
-    if (saved.seed !== CONFIG.seed || saved.size !== useMountain(saved.map).total || (saved.shape ?? MOUNTAIN.shape) !== MOUNTAIN.shape) {
+    if (saved.size !== useMountain(saved.map, seedOf(saved.own)).total || saved.seed !== MOUNTAIN.seed || (saved.shape ?? MOUNTAIN.shape) !== MOUNTAIN.shape) {
       const copy = path.join(DATA, `save-old-mountain-${stamp()}.json`);
       fs.copyFileSync(SAVE, copy);
       console.warn(`The mountain has changed, only money and upgrades are kept. Old save: ${copy}`);
@@ -177,7 +178,7 @@ function join(ws, { id, two, names: wanted, colors: liked }) {
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
   setColor(me, 0, me.colors[0]);
-  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, orbital: game.orbital(), address: ADDRESS || null, public: PUBLIC, state: game.state(), chat, names, colors, vote: voteNow() });
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, seed: MOUNTAIN.own, orbital: game.orbital(), address: ADDRESS || null, public: PUBLIC, state: game.state(), chat, names, colors, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
   monitor.join(slot);
@@ -219,11 +220,11 @@ function leave(slot) {
    Anybody can open the vote, then all browsers show it. Once everybody has voted, or somebody does
    not want to wait any longer, the countdown runs. Votes may still change until it ends, then it starts again. */
 
-// { votes: map id or null for each slot, end: when the countdown ends, 0 = not running, first: true in a new lobby }, null = no vote
-const newVote = first => ({ votes: PLAYERS.map(() => null), end: 0, first });
+// { votes: map id or null for each slot, end: when the countdown ends, 0 = not running, first: true in a new lobby, seed: chosen by the players or null }, null = no vote
+const newVote = first => ({ votes: PLAYERS.map(() => null), end: 0, first, seed: null });
 let vote = waiting ? newVote(true) : null;
 let voteTimer = 0;
-const voteNow = () => vote && { votes: vote.votes, first: vote.first, left: vote.end ? Math.max(0, vote.end - performance.now()) : null };
+const voteNow = () => vote && { votes: vote.votes, first: vote.first, seed: vote.seed, left: vote.end ? Math.max(0, vote.end - performance.now()) : null };
 const sendVote = () => tellAll({ t: 'vote', vote: voteNow() });
 
 function startCountdown() {
@@ -234,6 +235,12 @@ function startCountdown() {
 function stopCountdown() {
   clearTimeout(voteTimer);
   vote.end = 0;
+}
+// Something was changed: everybody gets the full time again to react to it
+function extendCountdown() {
+  if (!vote.end) return;
+  stopCountdown();
+  startCountdown();
 }
 function closeVote() {
   stopCountdown();
@@ -257,22 +264,23 @@ function checkVote() {
 }
 function finishVote() {
   const counts = MAPS.map(m => vote.votes.filter(v => v === m.id).length), most = Math.max(...counts);
-  const first = MAPS.filter((_, i) => counts[i] === most), map = first[crypto.randomInt(first.length)];
+  const first = MAPS.filter((_, i) => counts[i] === most), map = first[crypto.randomInt(first.length)], { seed } = vote;
   closeVote();
   if (first.length > 1) announce(`Gleichstand, das Los entscheidet: ${map.name}`);
-  restart(map.id);
+  restart(map.id, seed);
 }
-function restart(map) {
+// rebuild = money and upgrades stay, see reset in sim.js
+function restart(map, seed, rebuild = false) {
   tellAll({ t: 'building' });   // a large mountain takes a moment, here and in the browsers
   unsaved = true;
   saveNow();
   waiting = false;
   // One step back, in case somebody restarted by accident
   if (fs.existsSync(SAVE)) fs.copyFileSync(SAVE, path.join(DATA, 'save-before-restart.json'));
-  game.reset(map);
+  game.reset(map, seed, rebuild);
   unsaved = true;
   saveNow();
-  tellAll({ t: 'map', map: MOUNTAIN.id });
+  tellAll({ t: 'map', map: MOUNTAIN.id, seed: MOUNTAIN.own, rebuild });
   broadcast(game.world());
   sendState();
 }
@@ -433,17 +441,24 @@ const HANDLERS = {
     const slot = slotOf(me, p);
     if (!vote || slot === undefined || vote.votes[slot] === map || !MAPS.some(m => m.id === map)) return;
     vote.votes[slot] = map;
-    if (vote.end) {   // everybody gets the full time again to react to it
-      stopCountdown();
-      startCountdown();
-    }
+    extendCountdown();
     checkVote();
+  },
+  voteSeed(me, { seed }) {
+    if (!vote || vote.seed === seedOf(seed)) return;
+    vote.seed = seedOf(seed);
+    extendCountdown();
+    sendVote();
   },
   voteStart() { if (vote && !vote.end) { startCountdown(); sendVote(); } },
   voteCancel(me) {
     if (!vote || vote.first) return;
     closeVote();
     announce(`${nameOf(me.slots[0])} hat das neue Spiel abgebrochen.`);
+  },
+  rebuild(me, { seed }) {
+    if (vote || !game.state().won || !mayWrite(me, 'vote')) return;
+    restart(MOUNTAIN.id, seedOf(seed) ?? MOUNTAIN.own, true);   // without a new seed the same mountain again
   },
   income(me) { send(me.ws, { t: 'income', ...game.income() }); },
   replay(me) { if (mayWrite(me, 'replay')) send(me.ws, { t: 'replay', ...game.replay() }); },

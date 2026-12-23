@@ -154,7 +154,7 @@ function createEditor({ send, copy, players }) {
       worker.onerror = () => { results.error = 'Der Rechner ist abgestürzt.'; refresh(); };
     }
     answers.set(++wanted, done);
-    worker.postMessage({ id: wanted, changes, map: state.map, players: state.players, pace: state.pace / 100, ...more });
+    worker.postMessage({ id: wanted, changes, map: state.map, seed: MOUNTAIN.own, players: state.players, pace: state.pace / 100, ...more });
   }
   function calculateSoon() {
     clearTimeout(timer);

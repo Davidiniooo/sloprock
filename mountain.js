@@ -1,20 +1,21 @@
 'use strict';
 
-/* Builds the mountain from CONFIG.seed, for each entry in MAPS always the same one.
+/* Builds the mountain from a seed, for each entry in MAPS always the same one. The seed is CONFIG.seed,
+   unless the players chose their own (own, null = they did not).
    Shared by the server, the game (game.js) and the balance overview (balance.js).
-   MOUNTAIN is the one being played, useMountain(id) changes it. */
+   MOUNTAIN is the one being played, useMountain(id, own) changes it. */
 let MOUNTAIN = null;
 
 const { mountainShape, useMountain } = (() => {
   const C = CONFIG;
 
-  function hash(x, y, s) {
-    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s + C.seed, 1274126177);
+  const hashOf = seed => (x, y, s) => {
+    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s + seed, 1274126177);
     h = Math.imul(h ^ (h >>> 13), 1103515245);
     h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
-  }
-  function noise(x, y, s) {
+  };
+  const noiseOf = hash => (x, y, s) => {
     const xi = Math.floor(x), yi = Math.floor(y);
     let fx = x - xi, fy = y - yi;
     fx = fx * fx * (3 - 2 * fx);
@@ -22,11 +23,12 @@ const { mountainShape, useMountain } = (() => {
     return lerp(
       lerp(hash(xi, yi, s), hash(xi + 1, yi, s), fx),
       lerp(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), fx), fy);
-  }
+  };
 
   /* Size of the world and height of the mountain in each column. The numbers in CONFIG are those
      of scale 1. shape in the result of createMountain tells two outlines apart. The space for the shop on the left stays the same on every map. */
-  function mountainShape({ scale }) {
+  function mountainShape({ scale }, own = null) {
+    const noise = noiseOf(hashOf(own ?? C.seed));
     const left = C.mountainLeft, right = left + Math.round((C.mountainRight - left) * scale);
     const peakX = left + Math.round((C.mountainPeakX - left) * scale);
     const W = right + C.worldWidth - C.mountainRight, H = Math.round((C.worldHeight - 12) * scale) + 12;
@@ -40,8 +42,9 @@ const { mountainShape, useMountain } = (() => {
     return { W, H, heights };
   }
 
-  function createMountain(map) {
-    const { scale } = map, { W, H, heights } = mountainShape(map);
+  function createMountain(map, own) {
+    const { scale } = map, { W, H, heights } = mountainShape(map, own);
+    const seed = own ?? C.seed, hash = hashOf(seed), noise = noiseOf(hash);
     const origin = new Uint8Array(W * H);   // 0 = air, otherwise layer index + 1
     const ore = new Uint8Array(W * H);      // 0 = plain rock, otherwise index in ORES + 1
     const snow = new Uint8Array(W * H);
@@ -88,17 +91,17 @@ const { mountainShape, useMountain } = (() => {
         for (const n of [x > 0 ? j - 1 : -1, x < W - 1 ? j + 1 : -1, j - W, j + W]) if (nests[n]) { nests[n] = 0; nest.push(n); }
       }
     }
-    return { id: map.id, scale, seed: C.seed, shape: heights.reduce((sum, h) => Math.imul(sum, 31) + h | 0, W), W, H, hash, origin, ore, snow, total };
+    return { id: map.id, scale, seed, own, shape: heights.reduce((sum, h) => Math.imul(sum, 31) + h | 0, W), W, H, hash, origin, ore, snow, total };
   }
 
   // The largest one takes a moment, so each is built only once, as long as no number behind it changes
   const built = new Map();
-  function useMountain(id) {
-    const map = mapOf(id), key = JSON.stringify([map.id, map.scale, C.seed, C.worldWidth, C.worldHeight, C.mountainLeft,
+  function useMountain(id, own = null) {
+    const map = mapOf(id), key = JSON.stringify([map.id, map.scale, own, C.seed, C.worldWidth, C.worldHeight, C.mountainLeft,
       C.mountainRight, C.mountainPeakX, C.mountainPeak, C.snowLine, LAYERS.map(l => l.depth), ORES.map(o => o.chance)]);
     if (!built.has(key)) {
       if (built.size > 5) built.delete(built.keys().next().value);
-      built.set(key, createMountain(map));
+      built.set(key, createMountain(map, own));
     }
     return MOUNTAIN = built.get(key);
   }

@@ -1,7 +1,10 @@
 'use strict';
 
-// Which mountain: ?map=small, medium or large
-useMountain(new URLSearchParams(globalThis.location?.search).get('map'));
+// Which mountain: ?map=small, medium or large, &seed=number
+{
+  const asked = new URLSearchParams(globalThis.location?.search);
+  useMountain(asked.get('map'), seedOf(Number(asked.get('seed') ?? NaN)));
+}
 
 const MODEL = createModel();
 
@@ -30,11 +33,12 @@ const MODEL = createModel();
   async function readSave() {
     try {
       const d = await (await fetch('save.json')).json();
-      if (mapOf(d.map).id !== MOUNTAIN.id) { location.search = `?map=${mapOf(d.map).id}&save`; return null; }   // comes back here
+      const map = mapOf(d.map).id, own = seedOf(d.own);
+      if (map !== MOUNTAIN.id || own !== MOUNTAIN.own) { location.search = `?map=${map}${own === null ? '' : `&seed=${own}`}&save`; return null; }   // comes back here
       const s = fresh();
       for (const u of UPGRADES) s.level[u.id] = clamp(d.level[u.id] | 0, 0, u.max);
       s.money = +d.money || 0;
-      if (d.seed === CONFIG.seed && d.size === total) {
+      if (d.seed === MOUNTAIN.seed && d.size === total) {
         const gone = atob(d.gone);
         MOUNTAIN.origin.forEach((o, i) => { if (o && gone.charCodeAt(i >> 3) & (1 << (i & 7))) s.left[o - 1]--; });
       }

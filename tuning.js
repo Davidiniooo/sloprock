@@ -32,7 +32,7 @@ const TUNING = (() => {
   const text = max => ({ type: 'text', max });
 
   numbers('world', [
-    ['seed', 'Seed', '', 0, 999999, 'Jede Zahl ergibt einen anderen Berg.', true],
+    ['seed', 'Seed', '', 0, 999999, 'Jede Zahl ergibt einen anderen Berg. Gilt, wenn ihr beim Start keinen eigenen Seed eingebt.', true],
     ['worldWidth', 'Breite der Welt', 'Bl.', 60, 2600, 'Alle Maße gelten für den mittleren Berg. Rechts vom Berg bleibt der Rest frei.', true],
     ['worldHeight', 'Höhe der Welt', 'Bl.', 60, 1200, 'Vom Himmel bis zum Boden.', true],
     ['mountainLeft', 'Berg beginnt bei', 'Bl.', 12, 200, 'Links davon ist Platz für den Shop, auf jeder Karte gleich viel.', true],
@@ -78,8 +78,9 @@ const TUNING = (() => {
     ['historyStep', 'Einnahmen: Säule', 's', 1, 600, 'So viele Sekunden fasst eine Säule zusammen. In dieser Zeit rücken sie fünfmal weiter.'],
     ['historyMax', 'Einnahmen: Säulen', '', 4, 200, 'So viele Säulen gibt es höchstens.', true],
     ['rateSeconds', 'Geld pro Sekunde: Schnitt', 's', 1, 60, 'Über so viele Sekunden wird gemittelt. Die Zahl ändert sich jede Sekunde.', true],
-    ['finaleSeconds', 'Ende: Animation', 's', 8, 60, 'Vom letzten Block bis zum Zeitraffer.'],
+    ['finaleSeconds', 'Ende: Animation', 's', 8, 60, 'So lange dauert sie nach dem letzten Block.'],
     ['replaySeconds', 'Zeitraffer: Länge', 's', 2, 300, 'So lange läuft er.'],
+    ['rebuildSeconds', 'Neuer Berg: Animation', 's', 2, 30, 'So lange baut er sich nach dem Ende wieder auf. Das Spiel steht dabei still.'],
     ['trailStep', 'Zeitraffer: Spielerposition alle', 's', 0.5, 60, 'Kleiner ist genauer, macht aber den Spielstand größer.'],
     ['trailMax', 'Zeitraffer: Positionen', '', 10, 10000, 'Sind es mehr, fällt jede zweite weg.', true],
     ['chatLength', 'Chat: Länge einer Nachricht', 'Zeichen', 10, 1000, '', true],

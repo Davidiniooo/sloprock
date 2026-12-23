@@ -26,8 +26,8 @@
   let minedAt;             // for the time-lapse: play time when each block broke, 0 = not yet or unknown
   let minedBlocks = 0;
 
-  function loadMountain(id) {
-    ({ W, H, hash, origin, ore, snow, total: totalBlocks } = useMountain(id));
+  function loadMountain(id, own) {
+    ({ W, H, hash, origin, ore, snow, total: totalBlocks } = useMountain(id, own));
     peak = Math.floor(origin.findIndex(Boolean) / W);
     block = Uint8Array.from(origin);
     hurt = new Uint8Array(W * H);
@@ -36,9 +36,9 @@
   }
   loadMountain();
   // The server plays on another mountain than this browser shows
-  function changeMap(id) {
-    if (id === MOUNTAIN.id) return;
-    loadMountain(id);
+  function changeMap(id, own) {
+    if (id === MOUNTAIN.id && own === MOUNTAIN.own) return;
+    loadMountain(id, own);
     sizeMaps();
     refreshStats();
   }
@@ -303,7 +303,6 @@
 
   let heard = 0;           // when the server last said something
   let socket = null, build = null, wasOver = null, address = null;
-  let replayTimer = 0, replayed = false;
 
   function send(message) {
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
@@ -348,7 +347,8 @@
     hello(m) {
       if (build && build !== m.build) { location.reload(); return; }   // the server was updated
       build = m.build;
-      changeMap(m.map);
+      changeMap(m.map, m.seed);
+      rebuild.time = Infinity;
       orbital = m.orbital;
       address = m.address;
       document.body.classList.toggle('public', m.public);
@@ -371,7 +371,10 @@
     vote(m) { showVote(m.vote); },
     building() { showNotice('Der Berg wird aufgebaut …'); },
     map(m) {
-      changeMap(m.map);
+      changeMap(m.map, m.seed);
+      rebuild.time = Infinity;
+      rebuild.due = m.rebuild;
+      sentKeys.fill(0);   // everybody starts anew there, also with the keys
       orbital = null;
       finale.time = Infinity;
       showNotice(null);
@@ -387,10 +390,6 @@
         if (won && wasOver === false) startFinale();   // only for those who are there
         if (won) win();
         else { $('win').hidden = true; finale.time = Infinity; if (isOpen('replay')) showWindow(null); }
-        // The time-lapse starts on its own, once per page and end of a game
-        clearTimeout(replayTimer);
-        if (!won) replayed = false;
-        else if (!replayed) replayTimer = setTimeout(() => { if (won) { replayed = true; requestReplay(); } }, C.finaleSeconds * 1000);
         wasOver = won;
       }
       updatePanel();
@@ -479,6 +478,7 @@
     }
     bits.length = floats.length = 0;
     paintWholeMap();
+    if (rebuild.due) startRebuild();
     updatePanel();
   }
 
@@ -720,6 +720,56 @@
     });
   }
 
+  /* ---------- A new mountain after the end ----------
+
+     It builds itself up from the ground, its blocks fall from the sky. Everybody sees the whole of it
+     meanwhile, then the camera goes to the players, who are back at the start. */
+
+  const rebuild = { time: Infinity, due: false, parts: [], landed: 0, step: 1 };   // due = as soon as the new world is here
+  const REBUILD_PARTS = 2400, REBUILD_FALL = 0.7;   // squares of step x step blocks, seconds in the air
+  const rebuilding = () => rebuild.time < C.rebuildSeconds;
+
+  function startRebuild() {
+    showWindow(null);
+    Object.assign(rebuild, { time: 0, due: false, parts: [], landed: 0 });
+    Object.assign(cam, { far: 1, k: 0, split: false });
+    if (calmMotion.matches) return;
+    const step = rebuild.step = Math.max(1, Math.round(Math.sqrt(totalBlocks / REBUILD_PARTS))), rise = C.rebuildSeconds - REBUILD_FALL - 0.7;
+    for (let y = H - step; y > peak - step; y -= step) for (let x = 0; x < W; x += step) {
+      let rock = -1;
+      for (let k = step * step - 1; k >= 0 && rock < 0; k--) {
+        const i = (y + (k / step | 0)) * W + x + k % step;
+        if (x + k % step < W && origin[i]) rock = i;
+      }
+      if (rock >= 0) rebuild.parts.push({ x, y, color: blockColor(rock), land: 0.2 + REBUILD_FALL + rise * (H - step - y) / (H - peak) + 0.4 * hash(x, y, 13) });
+    }
+    rebuild.parts.sort((a, b) => a.land - b.land);
+    paintAll(mapLayerCtx, () => true);
+    paintAll(replayLayerCtx, () => false);   // the finished picture, what has landed is copied from there
+  }
+  function updateRebuild(dt) {
+    if (!rebuilding()) return;
+    rebuild.time += dt;
+    const { parts, step } = rebuild;
+    for (; rebuild.landed < parts.length && parts[rebuild.landed].land <= rebuild.time; rebuild.landed++) {
+      const { x, y } = parts[rebuild.landed];
+      mapLayerCtx.drawImage(replayLayer, x, y - MAP_TOP, step, step, x, y - MAP_TOP, step, step);
+    }
+    if (!rebuilding()) paintWholeMap();
+  }
+  // What is still falling
+  function drawRebuild(ox, oy, s) {
+    const { parts, step, time } = rebuild;
+    for (let n = rebuild.landed; n < parts.length; n++) {
+      const p = parts[n], k = 1 - (p.land - time) / REBUILD_FALL;
+      if (k <= 0) break;   // the others come later
+      ctx.globalAlpha = Math.min(1, k * 3);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(ox + p.x * s, oy + (p.y - (1 - k * k) * (H - peak) * 0.5) * s, step * s, step * s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   /* ---------- Colours ---------- */
 
   const DIAMOND = ORES[ORES.length - 1];
@@ -757,7 +807,7 @@
   function updateCamera(dt) {
     const [a, b] = players;
     const sMax = clamp(touch ? Math.min(vh / 14, vw / 18) : Math.min(vh / 20, vw / 26), 12 * dpr, 44 * dpr), sMin = sMax * 0.6;
-    const far = overview && !(b.active && isOpen('shop'));   // with two, the shop needs one half and the other one goes on playing
+    const far = rebuilding() || overview && !(b.active && isOpen('shop'));   // with two, the shop needs one half and the other one goes on playing
     cam.far = calmMotion.matches ? +far : clamp(cam.far + (far ? dt : -dt) / 0.7, 0, 1);
     cam.near = sMin * 0.9;
     const quick = cam.ready ? 1 - Math.exp(-dt * 7) : 1;
@@ -924,6 +974,8 @@
       ctx.drawImage(mapLayer, ox, oy + MAP_TOP * s, W * s, (H - MAP_TOP) * s);
       ctx.globalAlpha = 1;
     }
+
+    if (rebuilding()) drawRebuild(ox, oy, s);
 
     const gy = Y(H);
     if (gy < vh) {
@@ -1215,7 +1267,7 @@
 
   /* ---------- Maps ---------- */
 
-  const MAP_TOP = 5;
+  const MAP_TOP = 4;     // no mountain is higher, see mountainShape
   const map = $('map'), mapCtx = map.getContext('2d');
   // The whole mountain, one pixel per block: for the maps and the overview
   const mapLayer = document.createElement('canvas');
@@ -1552,13 +1604,8 @@
   let vote = null;       // votes: map id or null for each slot, end: when the countdown ends on our clock, null = not running
   let voter = 0;         // which of the players at this browser votes with the next click
   function buildMapChoice() {
-    const shapes = MAPS.map(mountainShape), widest = Math.max(...shapes.map(m => m.W)), highest = Math.max(...shapes.map(m => m.H));
-    MAPS.forEach((m, k) => {
-      const { W: w, H: h, heights } = shapes[k];
-      // All of them at the same scale, so the sizes can be compared
-      const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
-      const picture = svg('svg', { viewBox: `0 0 ${widest} ${highest}`, 'aria-hidden': 'true' }, svg('path', { d: `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z` }));
-      const button = el('button', { type: 'button' }, picture, el('b', {}, m.name), el('span', {}, `${whole(heights.reduce((a, v) => a + v, 0))} Blöcke`), el('span', {}, m.info), el('span', { className: 'votes' }));
+    for (const m of MAPS) {
+      const button = el('button', { type: 'button' }, svg('svg', { 'aria-hidden': 'true' }, svg('path')), el('b', {}, m.name), el('span'), el('span', {}, m.info), el('span', { className: 'votes' }));
       button.dataset.map = m.id;
       button.addEventListener('click', () => {
         send({ t: 'vote', p: voter, map: m.id });
@@ -1567,6 +1614,22 @@
         updateVote();
       });
       $('mapChoice').append(button);
+    }
+    drawMapChoice(null);
+  }
+  // The mountains to choose from, as they look with that seed. All of them at the same scale, so the sizes can be compared.
+  $('seedInput').placeholder = C.seed;
+  let drawnSeed;
+  function drawMapChoice(own) {
+    if (own === drawnSeed) return;
+    drawnSeed = own;
+    const shapes = MAPS.map(m => mountainShape(m, own)), widest = Math.max(...shapes.map(m => m.W)), highest = Math.max(...shapes.map(m => m.H));
+    shapes.forEach(({ W: w, H: h, heights }, k) => {
+      const [picture, , blocks] = $('mapChoice').children[k].children;
+      const path = [...heights].map((top, x) => `L${x + (widest - w) / 2} ${highest - top}`).join('');
+      picture.setAttribute('viewBox', `0 0 ${widest} ${highest}`);
+      picture.firstChild.setAttribute('d', `M${(widest - w) / 2} ${highest}${path}L${(widest + w) / 2} ${highest}Z`);
+      setText(blocks, `${whole(heights.reduce((a, v) => a + v, 0))} Blöcke`);
     });
   }
   const icon = d => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d }));
@@ -1593,7 +1656,7 @@
   }
   function showVote(v) {
     const before = vote;
-    vote = v && { votes: v.votes, first: v.first, end: v.left === null ? null : performance.now() + v.left };
+    vote = v && { votes: v.votes, first: v.first, seed: v.seed, end: v.left === null ? null : performance.now() + v.left };
     if (vote && !before) {
       voter = 0;
       if (!$('chatForm').hidden) closeChat();
@@ -1612,6 +1675,8 @@
     setText($('voteInfo'), vote.first ? 'Ladet erst alle ein und stimmt dann ab. Es geht los, sobald alle gewählt haben. Später dazukommen geht auch.' : 'Startet für alle neu. Geld, Upgrades und der jetzige Berg gehen verloren.');
     $('voteInvite').hidden = $('voteLeave').hidden = !vote.first;
     $('voteCancel').hidden = vote.first;
+    drawMapChoice(vote.seed);
+    if (document.activeElement !== $('seedInput')) $('seedInput').value = vote.seed ?? '';
     [...$('lobby').children].forEach((li, slot) => {
       const [shape, name, edit, state] = li.children, p = players.findIndex(q => q.slot === slot), map = MAPS.find(m => m.id === vote.votes[slot]);
       li.hidden = !crowd.includes(people[slot]);
@@ -1644,6 +1709,17 @@
   $('voteStart').addEventListener('click', () => send({ t: 'voteStart' }));
   $('voteCancel').addEventListener('click', () => { if (!send({ t: 'voteCancel' })) showVote(null); });
   for (const id of ['newGameButton', 'winNew', 'replayNew']) $(id).addEventListener('click', () => send({ t: 'voteOpen' }));
+  $('winRebuild').addEventListener('click', () => send({ t: 'rebuild', seed: readSeed($('rebuildSeed')) }));
+  $('rebuildSeed').addEventListener('keydown', e => { if (e.key === 'Enter') $('winRebuild').click(); });
+  $('rebuildSeed').addEventListener('input', () => readSeed($('rebuildSeed')));
+  $('seedInput').addEventListener('input', () => send({ t: 'voteSeed', seed: readSeed($('seedInput')) }));
+  $('seedInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('seedInput').blur(); });
+  // Only digits stay in the field. null = left empty
+  function readSeed(input) {
+    const digits = input.value.replace(/\D/g, '').slice(0, 6);
+    if (input.value !== digits) input.value = digits;
+    return digits ? Number(digits) : null;
+  }
 
   /* ---------- Income chart ---------- */
 
@@ -2317,7 +2393,7 @@
     if (isOpen('menu')) updateMenu();
     updateVote();
     updateLag();
-    $('intro').hidden = minedBlocks >= 8;
+    $('intro').hidden = minedBlocks >= 8 || UPGRADES.some(u => level[u.id] > 0);   // after a rebuild everybody knows how it works
     $('orbitalButton').hidden = !S.orbital;
     $('orbitalButton').classList.toggle('can', orbitalReady());
     $('fireButton').hidden = !S.laser;
@@ -2356,8 +2432,9 @@
 
   function win() {
     const m = Math.floor(playTime / 60);
-    $('replayButton').hidden = false;
     $('winText').textContent = $('replayText').textContent = `${whole(totalBlocks)} Blöcke in ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
+    $('rebuildSeed').value = '';
+    $('rebuildSeed').placeholder = MOUNTAIN.seed;
     $('win').hidden = false;
     $('win').classList.toggle('late', finale.time === 0);
   }
@@ -2382,6 +2459,7 @@
     updateAim(dt);
     updateEffects(dt);
     updateFinale(dt);
+    updateRebuild(dt);
     updateCamera(dt);
     if (isOpen('shop')) placeShop();
     render();

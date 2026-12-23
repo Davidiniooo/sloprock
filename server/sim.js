@@ -2,7 +2,7 @@
 
 /* The rules of the game: mountain, money, upgrades, players and drones. Knows nothing about
    the network. config.js, mountain.js and protocol.js are globals, lobby.js loads them.
-   MOUNTAIN is the mountain being played, reset(map) and load change it.
+   MOUNTAIN is the mountain being played, reset(map, own) and load change it.
    createGame(saved) starts from a save (see save below) or, without one, from scratch. */
 
 const C = CONFIG;
@@ -32,8 +32,8 @@ module.exports = function createGame(saved) {
   const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
 
   // An untouched mountain
-  function buildWorld(map) {
-    ({ W, H, origin, ore, total: totalBlocks } = useMountain(map));
+  function buildWorld(map, own) {
+    ({ W, H, origin, ore, total: totalBlocks } = useMountain(map, own));
     block = Uint8Array.from(origin);
     hp = new Float64Array(W * H);
     hurt = new Uint8Array(W * H);
@@ -83,6 +83,7 @@ module.exports = function createGame(saved) {
   const level = {};
   const S = {};            // current value of every upgrade variable
   let money = 0, earned = 0, playTime = 0, won = false, tick = 0;
+  let rebuilding = 0;      // seconds until the new mountain stands, see reset
   let rate = 0, earnedMarks = [0];   // what had been earned at each of the last seconds
   let cheat = false;       // everything is affordable, the real money stays untouched
 
@@ -363,7 +364,7 @@ module.exports = function createGame(saved) {
 
   // Returns what the browsers need to draw it, or null if it is not possible
   function fireOrbital(slot, x, y, angle) {
-    if (!S.orbital || orbital || orbitalWait > 0 || won || ![x, y, angle].every(Number.isFinite)) return null;
+    if (!S.orbital || orbital || orbitalWait > 0 || won || rebuilding > 0 || ![x, y, angle].every(Number.isFinite)) return null;
     x = clamp(x, 0, W);
     y = clamp(y, 0, H);
     angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
@@ -567,7 +568,7 @@ module.exports = function createGame(saved) {
   /* ---------- Saving ---------- */
 
   function save() {
-    return { seed: MOUNTAIN.seed, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 3, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
+    return { seed: MOUNTAIN.seed, own: MOUNTAIN.own, map: MOUNTAIN.id, size: totalBlocks, shape: MOUNTAIN.shape, money, level: { ...level }, levels: 3, playTime, income, gone: gone.toString('base64'), times: packTimes(), trail };
   }
 
   // Saves without "levels: 2" are from when there were more, smaller levels. This many of each:
@@ -586,12 +587,12 @@ module.exports = function createGame(saved) {
   }
 
   function load(d) {
-    buildWorld(d.map);
+    buildWorld(d.map, seedOf(d.own));
     for (const u of UPGRADES) level[u.id] = savedLevel(d, u);
     money = +d.money || 0;
     playTime = +d.playTime || 0;
     // If the saved mountain does not fit any more, only money and upgrades survive.
-    const fitsMountain = d.seed === C.seed && d.size === totalBlocks && (d.shape === undefined || d.shape === MOUNTAIN.shape);
+    const fitsMountain = d.seed === MOUNTAIN.seed && d.size === totalBlocks && (d.shape === undefined || d.shape === MOUNTAIN.shape);
     if (fitsMountain) {
       const broken = Buffer.from(d.gone, 'base64');
       for (let i = 0; i < W * H; i++) if (origin[i] && broken[i >> 3] & (1 << (i & 7))) removeBlock(i);
@@ -639,21 +640,28 @@ module.exports = function createGame(saved) {
     return fits;
   }
 
-  // map = id in MAPS, without one the same mountain again
-  function reset(map = MOUNTAIN?.id) {
-    for (const u of UPGRADES) level[u.id] = 0;
-    money = earned = playTime = rate = 0;
+  /* map = id in MAPS, own = the seed the players chose or null. keep = the mountain is gone and gets
+     built up again: money and upgrades stay, and nobody can do anything while the browsers show it. */
+  function reset(map, own = null, keep = false) {
+    if (!keep) {
+      for (const u of UPGRADES) level[u.id] = 0;
+      money = 0;
+      cheat = false;
+    }
+    earned = playTime = rate = 0;
     earnedMarks = [0];
-    won = cheat = false;
+    won = false;
+    rebuilding = keep ? C.rebuildSeconds : 0;
     resetIncome();
     Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
     orbital = null;
     orbitalWait = 0;
-    buildWorld(map);
+    buildWorld(map, own);
     refreshStats();
-    syncDrones();
     known.clear();
     backToStart();
+    drones.length = 0;   // their targets were in the old mountain
+    syncDrones();
     strikes = [];
     changes = new Map();
   }
@@ -662,6 +670,7 @@ module.exports = function createGame(saved) {
 
   function step() {
     tick++;
+    if (rebuilding > 0) { rebuilding -= STEP; return; }
     if (!won) { playTime += STEP; advanceIncome(STEP); recordTrail(); }
     updateTeam();
     for (const p of players) if (p.active) updatePlayer(p, STEP);
@@ -688,7 +697,7 @@ module.exports = function createGame(saved) {
     return buffer;
   }
 
-  reset(saved?.map);
+  reset(saved?.map, seedOf(saved?.own));
   if (saved) {
     load(saved);
     refreshStats();

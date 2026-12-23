@@ -23,8 +23,12 @@
     <div id="win" hidden>
       <h1>Der Berg ist weg.</h1>
       <p id="winText"></p>
-      <button id="replayButton" type="button" hidden>Zeitraffer ansehen</button>
-      <button id="winNew" type="button">Neues Spiel</button>
+      <div>
+        <button id="winRebuild" type="button">Berg neu aufbauen</button>
+        <button id="replayButton" type="button">Zeitraffer ansehen</button>
+        <button id="winNew" type="button">Neues Spiel</button>
+      </div>
+      <p>Geld und Upgrades behaltet ihr beim Aufbauen. <label>Seed <input id="rebuildSeed" class="seed" type="text" inputmode="numeric" autocomplete="off"></label></p>
     </div>
 
     <div id="mountain" class="hud">
@@ -158,7 +162,7 @@
       <p class="tapOnly">Tippt auf die Karte, um zu zielen. Der Regler dreht den Strahl.</p>
     </section>
 
-    <section id="newGame" class="screen" aria-label="Neues Spiel" hidden>
+    <section id="newGame" class="screen" aria-labelledby="voteTitle" hidden>
       <header>
         <h1 id="voteTitle">Neues Spiel</h1>
         <button id="voteInvite" class="invite" type="button">Einladen</button>
@@ -170,6 +174,7 @@
       <div id="mapChoice" role="group" aria-label="Eure Stimme für die Größe des Bergs"></div>
       <footer>
         <p id="voteInfo"></p>
+        <label id="seedField">Seed <input id="seedInput" class="seed" type="text" inputmode="numeric" autocomplete="off" title="Jede Zahl ergibt einen anderen Berg. Gilt für alle."></label>
         <span id="voteState" role="status"></span>
         <button id="voteStart" type="button">Nicht länger warten</button>
       </footer>
