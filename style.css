@@ -75,7 +75,7 @@ body {
 #money { font-size: 30px; line-height: 1; font-weight: 600; }
 #rate { margin-top: 3px; color: var(--muted); white-space: nowrap; }
 #cheat { font-size: 13px; white-space: nowrap; }
-#shopButton, #mapButton, .close, #ranges button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #aimFire, #voteStart, #voteCancel, .invite, .leave, #home button {
+#shopButton, #mapButton, .close, #ranges button, #maxAll, #menuButton, #menu button, #win button, #replayAgain, #chatButton, #notesButton, #noteSave, #notesAll, #notesCopy, #noteList button, #replayNew, #orbitalButton, #beamButton, #aimFire, #voteStart, #voteCancel, .invite, .leave, #home button {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -224,7 +224,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 /* Bottom left: chat. Closed it only shows new messages. */
 #chat { position: absolute; left: 12px; bottom: 12px; display: grid; justify-items: start; gap: 8px; width: min(340px, calc(50% - 24px)); pointer-events: none; }
 #chat .buttons { display: flex; gap: 6px; }
-#chatButton, #notesButton, #orbitalButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
+#chatButton, #notesButton, #orbitalButton, #beamButton { padding: 7px 9px 7px 12px; font-size: 15px; background: rgba(238, 243, 246, .94); pointer-events: auto; }
 #chat.open .buttons { display: none; }
 #chatLog { display: grid; gap: 4px; width: 100%; max-height: 240px; padding: 0; overflow: hidden; list-style: none; font-size: 15px; }
 #chatLog li { justify-self: start; max-width: 100%; padding: 5px 10px; border-radius: 6px; background: rgba(238, 243, 246, .94); overflow-wrap: anywhere; }
@@ -356,9 +356,9 @@ button:disabled { opacity: .45; cursor: default; }
 #replayBar { flex: 1; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--ink) calc(var(--part, 0) * 100%), var(--line) 0); }
 
 /* Orbital strike (1) */
-#orbitalButton { white-space: nowrap; }
-#orbitalButton span { color: var(--muted); }
-#orbitalButton.can span { color: inherit; font-weight: 600; }
+#orbitalButton, #beamButton { white-space: nowrap; }
+#orbitalButton span, #beamButton span { color: var(--muted); }
+#orbitalButton.can span, #beamButton.can span { color: inherit; font-weight: 600; }
 #aimState { color: var(--muted); font-size: 16px; }
 #aimMap { touch-action: none; cursor: crosshair; }
 #orbital footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 17px; }
@@ -632,7 +632,7 @@ body:not(.touch) :is(.tapOnly, #pad) { display: none !important; }
 .touch #lag { top: calc(var(--wallet, 70px) + 56px); right: var(--r); bottom: auto; max-width: 240px; font-size: 12px; pointer-events: none; }
 .touch #chat { top: calc(var(--mountain, 110px) + 8px); bottom: auto; left: var(--l); width: min(300px, calc(100% - var(--l) - 150px)); }
 .touch #chat .buttons { order: -1; flex-wrap: wrap; }
-.touch :is(#chatButton, #orbitalButton) { min-height: 40px; padding: 8px 12px; }
+.touch :is(#chatButton, #orbitalButton, #beamButton) { min-height: 40px; padding: 8px 12px; }
 .touch #chatLog { max-height: 130px; font-size: 14px; }
 /* While writing: at the top, where the keyboard cannot cover it */
 .touch #chat.open { top: 0; left: 0; z-index: 3; width: 100%; padding: var(--t) var(--r) 10px var(--l); background: var(--ice); }

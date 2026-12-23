@@ -26,11 +26,14 @@ function calculate({ changes, map, seed, players, pace }) {
     ores[kind].count++;
     ores[kind].value += LAYERS[o - 1].value * ORES[kind].value;
   });
-  const S = model.statsOf(all), strike = { blocks: 0, value: 0 };
-  for (const { i } of orbitalCells(M, topX + 0.5, M.H / 2, 0, CONFIG.orbitalWidthMax)) if (M.origin[i]) {
+  const S = model.statsOf(all), strike = { blocks: 0, value: 0, seconds: 0 }, held = [];
+  for (const { i, lane } of orbitalCells(M, topX + 0.5, M.H / 2, 0, CONFIG.orbitalWidthMax)) if (M.origin[i]) {
     strike.blocks++;
+    held[lane] = (held[lane] || 0) + burnTime(layers[M.origin[i] - 1].hp * (M.ore[i] ? ORES[M.ore[i] - 1].hp : 1), M.scale);
     strike.value += LAYERS[M.origin[i] - 1].value * (M.ore[i] ? ORES[M.ore[i] - 1].value : 1);
   }
+
+  strike.seconds = CONFIG.orbitalBurn + Math.max(...held);
 
   return {
     time: run.time, finished: run.samples[run.samples.length - 1].left.every(n => n <= 0), money: run.money,

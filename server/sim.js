@@ -105,6 +105,7 @@ module.exports = function createGame(saved) {
     if (!cheat) money -= cost;
     level[u.id]++;
     refreshStats();
+    shortenWaits();
     syncDrones();
     return true;
   }
@@ -112,6 +113,7 @@ module.exports = function createGame(saved) {
     if (!cheat) return;
     for (const u of UPGRADES) level[u.id] = u.max;
     refreshStats();
+    shortenWaits();
     syncDrones();
   }
 
@@ -192,6 +194,7 @@ module.exports = function createGame(saved) {
     left: false, right: false, up: false, down: false, fire: false, team: false,
     charge: 0, held: 0, burned: noGain(), burnedFor: 0, burnedAt: 0,   // laser drill: 1 = hot, seconds held, income not shown yet, for how long, block
     active: false, ground: true, bonk: false, cool: 0, aim: [1, 0], target: null, jet: false, fuel: 1, dry: false,
+    ready: { orbital: 0, beam: 0 },   // step from which on each ability can be used again
   });
   const players = PLAYERS.map((_, slot) => makePlayer(slot));
   const backToStart = () => { for (const p of players) Object.assign(p, makePlayer(p.slot), { id: p.id, active: p.active }); };
@@ -206,13 +209,13 @@ module.exports = function createGame(saved) {
     const p = old && !players[old.slot].active ? players[old.slot] : players.find(q => !q.active);
     if (!p) return -1;
     Object.assign(p, makePlayer(p.slot), { id, active: true });
-    if (old) { p.x = old.x; p.y = old.y; }
+    if (old) { p.x = old.x; p.y = old.y; p.ready = old.ready; }
     return p.slot;
   }
   function leave(slot) {
     const p = players[slot];
     known.delete(p.id);
-    known.set(p.id, { slot, x: p.x, y: p.y });
+    known.set(p.id, { slot, x: p.x, y: p.y, ready: p.ready });
     if (known.size > REMEMBER) known.delete(known.keys().next().value);
     Object.assign(p, makePlayer(slot));
   }
@@ -359,42 +362,59 @@ module.exports = function createGame(saved) {
     }
   }
 
-  /* ---------- Orbital strike: one for everybody together ---------- */
+  /* ---------- Shots from the orbit: orbital strike and sky beam ---------- */
 
-  let orbital = null;        // the one burning right now
-  let orbitalWait = 0;       // seconds until the next one
+  let shots = [];            // those burning right now, see fire
 
-  // Returns what the browsers need to draw it, or null if it is not possible
-  function fireOrbital(slot, x, y, angle) {
-    if (!S.orbital || orbital || orbitalWait > 0 || won || rebuilding > 0 || ![x, y, angle].every(Number.isFinite)) return null;
-    x = clamp(x, 0, W);
-    y = clamp(y, 0, H);
-    angle = clamp(angle, -C.orbitalAngle, C.orbitalAngle);
-    const width = orbitalWidthOf(level.orbital), { from, to } = orbitalPath(H, y, angle, width);
-    orbital = { shot: { slot, x, y, angle, width, tick }, cells: orbitalCells({ W, H }, x, y, angle, width).sort((a, b) => a.along - b.along), from, to, next: 0, time: 0, sum: noGain(), shown: 0, at: 0 };
-    orbitalWait = S.orbital;
-    return orbital.shot;
+  const waitOf = (p, kind) => Math.max(0, (p.ready[kind] - tick) * STEP);
+  // After an upgrade nobody waits longer than the new cooldown
+  function shortenWaits() {
+    for (const p of players) for (const kind of ABILITIES) p.ready[kind] = Math.min(p.ready[kind], tick + S[kind] / STEP);
   }
-  function updateOrbital(dt) {
-    orbitalWait = clamp(orbitalWait - dt, 0, S.orbital);
-    const o = orbital;
-    if (!o) return;
-    o.time += dt;
-    const part = (o.time - C.orbitalCharge) / C.orbitalBurn, front = o.from + (o.to - o.from) * part;
-    if (part < 0) return;
-    for (; o.next < o.cells.length && (part >= 1 || o.cells[o.next].along <= front); o.next++) {
-      const { i } = o.cells[o.next];
+  // Returns what the browsers need to draw it, or null if it is not possible
+  function fire(kind, slot, x, y, angle, width) {
+    const p = players[slot], busy = shots.some(o => o.shot.kind === kind && o.shot.slot === slot);
+    if (!S[kind] || busy || waitOf(p, kind) > 0 || won || rebuilding > 0 || ![x, y, angle].every(Number.isFinite)) return null;
+    const shot = { kind, slot, x: clamp(x, 0, W), y: clamp(y, 0, H), angle, width, tick }, { from, to } = orbitalPath(H, shot.y, angle, width);
+    // clock = when the lane had got as far as along, in seconds since the beam started
+    const lanes = shotLanes({ W, H }, shot).map(cells => ({ cells, next: 0, along: from, clock: 0 }));
+    shots.push({ shot, lanes, speed: (to - from) / shotTimes(kind).burn, to, time: 0, landed: 0, sum: noGain(), shown: 0, at: 0 });
+    p.ready[kind] = tick + S[kind] / STEP;
+    return shot;
+  }
+  const fireOrbital = (slot, x, y, angle) => fire('orbital', slot, x, y, clamp(angle, -C.orbitalAngle, C.orbitalAngle), orbitalWidthOf(level.orbital));
+  const fireBeam = slot => fire('beam', slot, players[slot].x, players[slot].y, (Math.random() * 2 - 1) * C.beamAngle, C.beamWidth);
+
+  // Every lane goes on by itself: through air at full speed, rock holds the orbital strike up
+  function burnLane(o, lane, now) {
+    for (; lane.next < lane.cells.length; lane.next++) {
+      const { i, along } = lane.cells[lane.next];
+      const done = lane.clock + (along - lane.along) / o.speed + (block[i] && o.shot.kind === 'orbital' ? burnTime(maxHp(i), MOUNTAIN.scale) : 0);
+      if (done > now) return false;
+      lane.clock = done;
+      lane.along = along;
       if (!block[i]) continue;
       damage(i % W, i / W | 0, Infinity, o.shot.slot, o.sum);
       o.at = i;
     }
-    o.shown += dt;
-    if (o.sum.gain > 0 && (part >= 1 || o.shown >= C.laserSum)) {   // like the laser: a few sums instead of a number per block
-      strikes.push({ slot: o.shot.slot, i: o.at, dir: [0, 1], ...o.sum, laser: true });
-      o.sum = noGain();
-      o.shown = 0;
+    return now >= lane.clock + (o.to - lane.along) / o.speed;   // on the ground
+  }
+  function updateShots(dt) {
+    for (const o of shots) {
+      const { charge, hold } = shotTimes(o.shot.kind);
+      o.time += dt;
+      if (o.time < charge) continue;
+      const through = o.lanes.map(lane => burnLane(o, lane, o.time - charge)).every(Boolean);
+      if (through) o.landed += dt;
+      o.shown += dt;
+      if (o.sum.gain > 0 && (through || o.shown >= C.laserSum)) {   // like the laser: a few sums instead of a number per block
+        strikes.push({ slot: o.shot.slot, i: o.at, dir: [0, 1], ...o.sum, laser: true });
+        o.sum = noGain();
+        o.shown = 0;
+      }
+      o.over = o.landed > hold;
     }
-    if (o.time >= C.orbitalCharge + C.orbitalBurn + C.orbitalHold) orbital = null;
+    if (shots.some(o => o.over)) shots = shots.filter(o => !o.over);
   }
 
   function moveX(p, dx) {
@@ -631,8 +651,8 @@ module.exports = function createGame(saved) {
     refreshStats();
     drones.length = 0;   // they all start again from the players
     syncDrones();
-    orbital = null;
-    orbitalWait = clamp(orbitalWait, 0, S.orbital);
+    shots = [];
+    shortenWaits();
     strikes = [];
     changes = new Map();
     if (!fits) {
@@ -656,8 +676,7 @@ module.exports = function createGame(saved) {
     rebuilding = keep ? C.rebuildSeconds : 0;
     resetIncome();
     Object.assign(trail, { from: 0, step: C.trailStep, points: [] });
-    orbital = null;
-    orbitalWait = 0;
+    shots = [];
     buildWorld(map, own);
     refreshStats();
     known.clear();
@@ -680,7 +699,7 @@ module.exports = function createGame(saved) {
     keepFooting();
     const seekers = seekersOf(S.droneSense, drones.length);   // game.js marks the same ones
     drones.forEach((d, i) => updateDrone(d, i < seekers, STEP));
-    updateOrbital(STEP);
+    updateShots(STEP);
     if (tick % PROTOCOL.TICKS) return;
     earnedMarks.push(earned);
     earnedMarks.splice(0, earnedMarks.length - C.rateSeconds - 1);
@@ -711,9 +730,9 @@ module.exports = function createGame(saved) {
     setCheat(on) { cheat = on; },
     count: () => present().length,
     world,
-    fireOrbital,
-    orbital: () => orbital && orbital.shot,
-    state: () => ({ money, rate, playTime, level, cheat, won, orbitalWait }),
+    fireOrbital, fireBeam,
+    shots: () => shots.map(o => o.shot),
+    state: () => ({ money, rate, playTime, level, cheat, won, waits: players.map(p => ABILITIES.map(kind => waitOf(p, kind))) }),
     income: () => ({ playTime, series: { recent: barsOf(income.recent), all: income.all } }),
     replay: () => ({ times: packTimes(), trail }),
     get mined() { return minedBlocks; },

@@ -37,16 +37,26 @@ const CONFIG = {
   laserColors: ['#08b8d8', '#3d7bff', '#2bff5a', '#a04dff', '#ff3dbe'],   // one per level
   laserRamp: [[0, 0.5], [1, 1], [3, 2], [5, 40]],   // [seconds held, speed compared to the pickaxe], exponential in between
 
-  // Orbital strike: comes from the sky and burns through everything down to the ground
+  // Orbital strike: comes from the sky and burns its way through everything down to the ground
   orbitalWidth: 6,        // blocks
   orbitalWidthMax: 12,    // the same on the highest level
   orbitalAngle: 60,       // at most this many degrees away from vertical
   orbitalTop: -6,         // row in which the thin beams meet
   orbitalCharge: 1.4,     // seconds until the beam starts
-  orbitalBurn: 3,         // seconds from the sky to the ground
+  orbitalBurn: 3,         // seconds from the sky to the ground, if nothing is in the way
+  orbitalRock: 1.5,       // how long rock holds it up, see burnTime
   orbitalHold: 4,         // seconds it stays on the ground, only then the shaking stops
   orbitalFade: 1.5,
   orbitalColor: '#2bff5a',
+
+  // Sky beam: small, hits the player who calls it and goes through everything at once
+  beamWidth: 2,
+  beamAngle: 50,          // by chance up to this many degrees away from vertical
+  beamCharge: 0.5,
+  beamBurn: 0.8,
+  beamHold: 0.4,
+  beamFade: 0.5,
+
   quake: 14,              // pixels the picture shakes at most (orbital strike, end of the game), 0 = never
 
   // Chat
@@ -200,7 +210,22 @@ function laserPower(t) {
   return a * (b / a) ** ((t - t0) / (t1 - t0));
 }
 
-/* The orbital strike goes through the point x, y. angle = degrees from vertical, positive = it comes
+/* Shots from the orbit, each player has their own cooldown for each of them. Both are followed lane by
+   lane (one block wide) by the server, which breaks the blocks, and by the browsers, which draw them. */
+const ABILITIES = ['orbital', 'beam'];
+const shotTimes = kind => {
+  const [charge, burn, hold, fade] = ['Charge', 'Burn', 'Hold', 'Fade'].map(k => CONFIG[kind + k]);
+  return { charge, burn, hold, fade };
+};
+// Seconds a block holds up one lane of the orbital strike: grows with every digit of its hardness. Large mountains go faster.
+const burnTime = (hp, scale) => CONFIG.orbitalRock / 1000 * Math.max(0, Math.log10(hp) + 1) ** 2 / scale;
+function shotLanes(M, { x, y, angle, width }) {
+  const lanes = Array.from({ length: Math.ceil(width) }, () => []);
+  for (const c of orbitalCells(M, x, y, angle, width)) lanes[c.lane].push(c);
+  for (const cells of lanes) cells.sort((a, b) => a.along - b.along);
+  return lanes;
+}
+/* A shot goes through the point x, y. angle = degrees from vertical, positive = it comes
    from the left. "along" is the way on the beam, 0 at that point and growing downwards. */
 const orbitalWidthOf = level => level >= upgradeOf('orbital').max ? CONFIG.orbitalWidthMax : CONFIG.orbitalWidth;
 function orbitalPath(H, y, angle, width) {
@@ -211,14 +236,14 @@ function orbitalPath(H, y, angle, width) {
     to: (H - y) / cos + width / 2 * Math.abs(Math.tan(a)),
   };
 }
-// All cells it burns, row by row: [{ i, along }]
+// All cells it burns, row by row: [{ i, along, lane }]
 function orbitalCells({ W, H }, x, y, angle, width) {
   const { dx, dy } = orbitalPath(H, y, angle, width), half = width / 2, cells = [];
   for (let row = 0; row < H; row++) {
     const v = row + 0.5 - y, middle = x + v * dx / dy, reach = half / dy + 1;
     for (let col = Math.max(0, Math.floor(middle - reach)); col < W && col <= middle + reach; col++) {
       const u = col + 0.5 - x, side = u * dy - v * dx;
-      if (side >= -half && side < half) cells.push({ i: row * W + col, along: u * dx + v * dy });
+      if (side >= -half && side < half) cells.push({ i: row * W + col, along: u * dx + v * dy, lane: Math.floor(side + half) });
     }
   }
   return cells;
@@ -260,9 +285,12 @@ const UPGRADES = [
     kind: 'unlock', from: 1, step: 0.25, limit: 2, show: (v, l) => l >= CONFIG.laserRampLevel ? `bis × ${num(laserPower(Infinity))}` : v ? '× ' + num(v, 2) : 'keiner', max: 5, cost: 500000, growth: 2.6,
     needs: ['toolPower', 5], at: [3, 0], icon: 'M3 8l5 4-5 4zM8 12h9M20 12h1.5M19 8.5l1.5-1.5M19 15.5l1.5 1.5' },
 
-  { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   tap: 'Knopf Orbitalschlag', info: 'Taste 1: Ziel und Winkel auf der Karte wählen und feuern. Der Strahl aus dem All ist 6 Blöcke breit, auf der höchsten Stufe 12, und brennt durch jedes Gestein bis zum Boden. Ihr teilt ihn euch, der Wert ist die Ladezeit.',
+  { id: 'orbital',    group: 'Abbau', name: 'Orbitalschlag',   tap: 'Knopf Orbitalschlag', info: 'Taste 1: Auf der Karte mit W A S D zielen, mit Q und E drehen, mit der Leertaste feuern. Der Strahl aus dem All ist 6 Blöcke breit, auf der höchsten Stufe 12, und frisst sich durch jedes Gestein bis zum Boden, durch hartes langsamer. Jeder hat seinen eigenen, der Wert ist die Ladezeit.',
     kind: 'unlock', from: 160, step: -40, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 3, cost: 1000000, growth: 5,
     needs: ['toolPower', 4], at: [4, 1], icon: 'M12 2v11M8 2l4 4 4-4M5 13.5l2.5 2M19 13.5l-2.5 2M3 21h18M9 18l3-3 3 3' },
+  { id: 'beam',       group: 'Abbau', name: 'Himmelsstrahl',   tap: 'Knopf Himmelsstrahl', info: 'Taste 2 (Spieler 2: Num 2): Ein schmaler Strahl aus dem All trifft genau euch, aus zufälligem Winkel, und schlägt sofort bis zum Boden durch. Euch passiert nichts. Jeder hat seinen eigenen, der Wert ist die Ladezeit.',
+    kind: 'unlock', from: 75, step: -15, show: v => v ? num(v, 0) + ' s' : 'keiner', max: 3, cost: 150000, growth: 5,
+    needs: ['toolPower', 3], at: [2, 1], icon: 'M15 2L9.5 15M4 21h16M9 15l-3.5 2M9 15l3 3M9 15l-1 5' },
 
   // Player
   { id: 'moveSpeed',  group: 'Spieler', name: 'Lauftempo',     info: 'Blöcke pro Sekunde. Klettern wird mit schneller.',

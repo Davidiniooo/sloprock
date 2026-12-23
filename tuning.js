@@ -54,9 +54,16 @@ const TUNING = (() => {
     ['orbitalAngle', 'Orbitalschlag: größter Winkel', '°', 0, 75, 'So weit lässt er sich aus der Senkrechten drehen.', true],
     ['orbitalTop', 'Orbitalschlag: Höhe des Brennpunkts', 'Zeile', -50, 0, 'Dort treffen sich die dünnen Strahlen. 0 = oberer Rand der Welt.'],
     ['orbitalCharge', 'Orbitalschlag: Aufladen', 's', 0, 20, 'Vom Feuern bis der Strahl losgeht.'],
-    ['orbitalBurn', 'Orbitalschlag: Brenndauer', 's', 0.1, 60, 'Vom Himmel bis zum Boden.'],
+    ['orbitalBurn', 'Orbitalschlag: Brenndauer', 's', 0.1, 60, 'Vom Himmel bis zum Boden, wenn nichts im Weg ist.'],
+    ['orbitalRock', 'Orbitalschlag: Halt durch Gestein', '', 0, 100, 'So stark bremst Gestein den Strahl. Härteres bremst mehr, 0 = gar nicht.'],
     ['orbitalHold', 'Orbitalschlag: Brennen am Boden', 's', 0, 30, 'So lange bleibt der Strahl nach dem Einschlag stehen und das Bild wackelt.'],
     ['orbitalFade', 'Orbitalschlag: Ausblenden', 's', 0.05, 10, 'Nur Anzeige.'],
+    ['beamWidth', 'Himmelsstrahl: Breite', 'Bl.', 1, 60, 'Breite des Strahls. Die Ladezeit ist der Wert des Upgrades.', true],
+    ['beamAngle', 'Himmelsstrahl: größter Winkel', '°', 0, 75, 'So schräg kommt er höchstens, der Zufall entscheidet.', true],
+    ['beamCharge', 'Himmelsstrahl: Aufladen', 's', 0, 20, 'Vom Drücken bis der Strahl losgeht.'],
+    ['beamBurn', 'Himmelsstrahl: Brenndauer', 's', 0.1, 60, 'Vom Himmel bis zum Boden.'],
+    ['beamHold', 'Himmelsstrahl: Brennen am Boden', 's', 0, 30, 'So lange bleibt er danach stehen.'],
+    ['beamFade', 'Himmelsstrahl: Ausblenden', 's', 0.05, 10, 'Nur Anzeige.'],
   ]);
   CONFIG.laserRamp.forEach((_, i) => {
     add('weapons', `CONFIG.laserRamp.${i}.0`, `Kurve Punkt ${i + 1}: Zeit`, 'Sekunden, die die Taste schon gehalten wird. Dazwischen steigt die Kraft exponentiell.', { unit: 's', min: 0, max: 60 });
@@ -131,7 +138,7 @@ const TUNING = (() => {
   const KIND_NAMES = { add: 'plus', mul: 'mal', unlock: 'frei', fib: 'Fibonacci' };
   // Smallest and largest value an upgrade may reach, so that the game still runs
   const REACH = {
-    hitDamage: [0.001, 1e12], toolPower: [0.001, 1e15], hitRate: [0.1, 60], splash: [0, 10], laser: [0, 500], orbital: [1, 36000],
+    hitDamage: [0.001, 1e12], toolPower: [0.001, 1e15], hitRate: [0.1, 60], splash: [0, 10], laser: [0, 500], orbital: [1, 36000], beam: [1, 36000],
     moveSpeed: [0.5, 50], jumpHeight: [0, 200], reach: [1, 60], jetpack: [1, 50], jetTank: [0.1, 3600], jetCharge: [0.05, 3600],
     valueMult: [0, 1e12], luck: [0, 1], shopAnywhere: [0, 1], teamBonus: [0, 10], droneCount: [0, 300], dronePower: [0, 1e6], droneSpeed: [0.01, 60], droneSense: [0, 1],
   };

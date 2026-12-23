@@ -15,10 +15,10 @@
    Messages from the browser, all JSON. p = 0 or 1, which of the players at that browser:
      join { id, two, names, colors }   name { p, name }   color { p, color }   note { text }   notes   noteEdit { id, text }
      noteDelete { id }   keys { p, k }   two { on }   buy { p, id }   cheat { on }
-     maxAll   tune { draft, file }   orbital { p, x, y, angle }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
+     maxAll   tune { draft, file }   orbital { p, x, y, angle }   beam { p }   income   replay   chat { text }   stats { at, fps, frame, gap, ping, paused }
      voteOpen   vote { p, map }   voteSeed { seed }   voteStart   voteCancel   (new game, see below)
      rebuild { seed }   (the same game goes on with a new mountain, once the old one is gone)
-   Messages to the browser: hello, vote, building, map, places, names, state, orbital, income, replay, chat, note, notes,
+   Messages to the browser: hello, vote, building, map, places, names, state, shot, income, replay, chat, note, notes,
    notesChanged, tuning, tuned, stats, full (JSON) and the binary
    ones in protocol.js.
 
@@ -178,7 +178,7 @@ function join(ws, { id, two, names: wanted, colors: liked }) {
   if (two === true) addSecond(me);
   setName(me, 0, me.names[0]);
   setColor(me, 0, me.colors[0]);
-  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, seed: MOUNTAIN.own, orbital: game.orbital(), address: ADDRESS || null, public: PUBLIC, state: game.state(), chat, names, colors, vote: voteNow() });
+  send(ws, { t: 'hello', build, slots: me.slots, map: MOUNTAIN.id, seed: MOUNTAIN.own, shots: game.shots(), address: ADDRESS || null, public: PUBLIC, state: game.state(), chat, names, colors, vote: voteNow() });
   ws.send(game.world());
   connections.add(me);
   monitor.join(slot);
@@ -398,6 +398,11 @@ function tune(me, draft, toFile) {
 const STATS = ['fps', 'frame', 'gap', 'ping'];
 // p comes from the browser: anything but 0 or 1 must not lead to the place of somebody else
 const slotOf = (me, p) => p === 0 || p === 1 ? me.slots[p] : undefined;
+function tellShot(shot) {
+  if (!shot) return;
+  tellAll({ t: 'shot', shot });
+  sendState();
+}
 const HANDLERS = {
   chat(me, { text }) { say(me, text); },
   note(me, { text }) { takeNote(me, text); },
@@ -426,12 +431,8 @@ const HANDLERS = {
   cheat(me, { on }) { game.setCheat(on === true); sendState(); },
   maxAll() { game.maxAll(); sendState(); },
   tune(me, { draft, file }) { tune(me, draft, file === true); },
-  orbital(me, { p, x, y, angle }) {
-    const shot = slotOf(me, p) === undefined ? null : game.fireOrbital(me.slots[p], x, y, angle);
-    if (!shot) return;
-    tellAll({ t: 'orbital', ...shot });
-    sendState();
-  },
+  orbital(me, { p, x, y, angle }) { if (slotOf(me, p) !== undefined) tellShot(game.fireOrbital(me.slots[p], x, y, angle)); },
+  beam(me, { p }) { if (slotOf(me, p) !== undefined) tellShot(game.fireBeam(me.slots[p])); },
   voteOpen(me) {
     if (vote || !mayWrite(me, 'vote')) return;
     vote = newVote(false);

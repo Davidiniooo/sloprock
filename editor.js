@@ -462,6 +462,7 @@ function createEditor({ send, copy, players }) {
       page.append(el('h2', {}, 'Ein Orbitalschlag senkrecht durch den Gipfel, höchste Stufe'), factTable([
         ['Trifft', r => `${whole(r.strike.blocks)} Blöcke, ${num(r.strike.blocks / r.total * 100)} % des Bergs`],
         ['Geld ohne Multiplikatoren', r => short(r.strike.value)],
+        ['Bis zum Boden', r => `${num(r.strike.seconds)} s`],
       ]));
     },
 
