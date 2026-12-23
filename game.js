@@ -1479,7 +1479,7 @@
         lane.along = Math.max(lane.along, Math.min(goal, from + speed * t, lane.along + 3 * speed * dt));
       }
       if (o.landed === null && o.lanes.every(lane => lane.along >= to)) o.landed = drawnTime;
-      const { along } = o.lanes[Math.random() * o.lanes.length | 0], x = o.x + o.path.dx * along, y = o.y + o.path.dy * along;
+      const { along } = o.lanes[Math.random() * o.lanes.length | 0], x = o.x + o.path.dx * along, y = Math.min(H, o.y + o.path.dy * along);
       // Rubble around the tip, if somebody here can see it
       if (shotFade(o) === 1 && players.some(p => p.active && Math.abs(p.x - x) < 45 && Math.abs(p.y - y) < 30)) burst(x + (Math.random() - 0.5) * o.width, y, GROUND_TOP, o.kind === 'beam' ? 2 : 5);
     }
@@ -1498,11 +1498,12 @@
      one shoots down. The sky beam is only a thin one in the colour of its player.
      X and Y turn blocks into pixels, s = pixels per block. */
   function drawShot(o, g, X, Y, s) {
-    const { x, y, width: wide, lanes } = o, { dx, dy, from, to } = o.path, t = shotTime(o), big = o.kind === 'orbital';
+    const { x, y, width: wide, lanes } = o, { dx, dy, from } = o.path, t = shotTime(o), big = o.kind === 'orbital';
     if (t < 0) return;
     const color = big ? C.orbitalColor : people[o.slot].color, charge = o.charge ? Math.min(1, t / o.charge) : 1;
     const fade = shotFade(o), flicker = 0.94 + Math.random() * 0.12;
     const at = (along, side = 0) => [X(x + dx * along + dy * side), Y(y + dy * along - dx * side)];
+    const groundAt = side => (H - y + dx * side) / dy;   // how far it is to the ground, on that side of the beam
     const line = (a, b, width, color, alpha) => {
       g.globalAlpha = alpha;
       g.strokeStyle = color;
@@ -1541,8 +1542,13 @@
       line(start, tip, 0.3, '#ffffff', 0.9 * fade);
     }
     if (t > o.charge) {
-      const front = lanes.reduce((sum, lane) => sum + lane.along, 0) / lanes.length;
-      line(at(from), at(front), wide * 1.5 * flicker * fade, color, 0.25 * fade);
+      // A slanted beam goes on until its whole width is down. What is below the ground must not be seen.
+      g.save();
+      g.beginPath();
+      g.rect(-1e5, -1e5, 2e5, 1e5 + Y(H));
+      g.clip();
+      const front = lanes.reduce((sum, lane) => sum + lane.along, 0) / lanes.length, below = o.landed === null ? 0 : wide * Math.abs(dx / dy);
+      line(at(from), at(front + below), wide * 1.5 * flicker * fade, color, 0.25 * fade);
       if (wide * s < 3 * dpr) line(at(from), at(front), wide * fade, color, 0.85 * fade);
       else {
         column(fade, color, 0.85 * fade);
@@ -1550,18 +1556,19 @@
       }
       // Where it eats into the rock it glows
       lanes.forEach(({ along }, k) => {
-        if (along >= to) return;
         const side = k + 0.5 - wide / 2;
+        if (along >= groundAt(side)) return;
         dot(along, (big ? 1.5 : 0.8) * flicker, color, 0.35 * fade, side);
         dot(along, (big ? 0.7 : 0.4) * flicker, '#ffffff', 0.9 * fade, side);
       });
+      g.restore();
     }
     // On the ground it spreads to both sides
     if (o.landed !== null) for (const [reach, height, tint, alpha] of [[1.5, 0.07, color, 0.5], [1.1, 0.03, '#ffffff', 0.8]]) {
       g.globalAlpha = alpha * fade;
       g.fillStyle = tint;
       g.beginPath();
-      g.ellipse(...at(to), wide * reach * ease(clamp((drawnTime - o.landed) / 0.5, 0, 1)) * flicker * s, wide * height * flicker * s, 0, 0, 7);
+      g.ellipse(...at(groundAt(0)), wide / dy * reach * ease(clamp((drawnTime - o.landed) / 0.5, 0, 1)) * flicker * s, wide * height * flicker * s, 0, 0, 7);
       g.fill();
     }
     dot(from, wide * (0.2 + 0.55 * charge) * flicker, color, 0.6 * fade * charge);
