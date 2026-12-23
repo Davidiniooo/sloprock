@@ -45,7 +45,7 @@ const CONFIG = {
   orbitalCharge: 1.4,     // seconds until the beam starts
   orbitalBurn: 3,         // seconds from the sky to the ground, if nothing is in the way
   orbitalRock: 1.5,       // how long rock holds it up, see burnTime
-  orbitalHold: 4,         // seconds it stays on the ground, only then the shaking stops
+  orbitalHold: 2,         // seconds it stays on the ground, only then the shaking stops
   orbitalFade: 1.5,
   orbitalColor: '#2bff5a',
 
