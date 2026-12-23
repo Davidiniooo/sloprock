@@ -447,10 +447,10 @@ function createEditor({ send, copy, players }) {
     },
 
     world(page) {
-      page.append(el('h2', {}, 'Karten'), table(['Name', 'Beschreibung', ['Größe', 'Breite und Höhe im Vergleich zu den Maßen unten'], 'Blöcke', 'Welt'],
+      page.append(el('h2', {}, 'Karten'), table(['Name', 'Beschreibung', ['Größe', 'Breite und Höhe im Vergleich zu den Maßen unten'], [`Härte ${LAYERS[LAYERS.length - 1].name}`, 'Im Vergleich zum Wert bei Gestein'], 'Blöcke', 'Welt'],
         MAPS.map((m, i) => {
           const f = (key, wide, className) => cell(field(`MAPS.${m.id}.${key}`, { className, label: `${m.name}, ${TUNING.fields.get(`MAPS.${m.id}.${key}`).label}`, wide }));
-          return el('tr', {}, f('name', true), f('info', true, 'long'), f('scale'), out(r => whole(r.maps[i].blocks)), out(r => `${r.maps[i].W} × ${r.maps[i].H}`));
+          return el('tr', {}, f('name', true), f('info', true, 'long'), f('scale'), f('core'), out(r => whole(r.maps[i].blocks)), out(r => `${r.maps[i].W} × ${r.maps[i].H}`));
         })));
       page.append(el('h2', {}, 'Maße'), el('p', {}, 'Ändert sich die Form des Bergs, ist das bisher Abgebaute weg. Geld und Upgrades bleiben.'), list('world', 'CONFIG.'));
     },

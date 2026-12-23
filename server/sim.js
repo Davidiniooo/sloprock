@@ -28,12 +28,14 @@ module.exports = function createGame(saved) {
   let times;      // play time in seconds when a block broke, by that number. 0 = not yet or unknown
   let minedBlocks = 0;
 
-  const maxHp = i => LAYERS[origin[i] - 1].hp * (ore[i] ? ORES[ore[i] - 1].hp : 1);
-  const baseValue = i => LAYERS[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
+  let layers;     // LAYERS as they are on this map
+  const maxHp = i => layers[origin[i] - 1].hp * (ore[i] ? ORES[ore[i] - 1].hp : 1);
+  const baseValue = i => layers[origin[i] - 1].value * (ore[i] ? ORES[ore[i] - 1].value : 1);
 
   // An untouched mountain
   function buildWorld(map, own) {
     ({ W, H, origin, ore, total: totalBlocks } = useMountain(map, own));
+    layers = layersOf(MOUNTAIN.id);
     block = Uint8Array.from(origin);
     hp = new Float64Array(W * H);
     hurt = new Uint8Array(W * H);

@@ -89,11 +89,12 @@ const CONFIG = {
 };
 
 /* Sizes of the mountain to choose from in a new game. scale = width and height compared to the
-   medium one. Changing a scale discards saved mountains. */
+   medium one. Changing a scale discards saved mountains. core = hardness of the innermost layer there, compared
+   to LAYERS: on the small one people cannot afford as much by then. */
 const MAPS = [
-  { id: 'small',  name: 'Klein',  scale: 0.431, info: 'Ein Fünftel so groß' },
-  { id: 'medium', name: 'Mittel', scale: 1,     info: 'Der normale Berg' },
-  { id: 'large',  name: 'Groß',   scale: 3.229, info: 'Zehnmal so groß' },
+  { id: 'small',  name: 'Klein',  scale: 0.431, core: 0.5, info: 'Ein Fünftel so groß' },
+  { id: 'medium', name: 'Mittel', scale: 1,     core: 1,   info: 'Der normale Berg' },
+  { id: 'large',  name: 'Groß',   scale: 3.229, core: 1,   info: 'Zehnmal so groß' },
 ];
 // The seed players chose for their mountain, null = the one in CONFIG
 const seedOf = v => Number.isInteger(v) && v >= 0 && v <= 999999 ? v : null;
@@ -108,6 +109,8 @@ const LAYERS = [
   { name: 'Basalt',   depth: 78, hp: 14000, value: 60,   color: [40, 58, 75] },
   { name: 'Kern',     depth: 108, hp: 140000, value: 170, color: [22, 36, 49] },
 ];
+// The layers as they are on that map
+const layersOf = id => LAYERS.map((l, i) => i < LAYERS.length - 1 ? l : { ...l, hp: l.hp * mapOf(id).core });
 
 /* Ores, from common to precious. Each nest in the rock is one kind.
    hp, value: compared to the rock around it, so the same ore pays more further inside.

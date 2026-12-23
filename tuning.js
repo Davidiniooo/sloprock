@@ -125,6 +125,7 @@ const TUNING = (() => {
     add('world', `MAPS.${m.id}.name`, 'Name', '', text(20));
     add('world', `MAPS.${m.id}.info`, 'Beschreibung', 'Steht im Fenster „Neues Spiel“.', text(60));
     add('world', `MAPS.${m.id}.scale`, 'Größe', 'Breite und Höhe im Vergleich zu den Maßen unten. Doppelt so groß heißt viermal so viele Blöcke.', { unit: '×', min: 0.1, max: 8 });
+    add('world', `MAPS.${m.id}.core`, `Härte ${LAYERS[LAYERS.length - 1].name}`, 'Härte der innersten Schicht auf dieser Karte, im Vergleich zum Wert bei Gestein.', { unit: '×', min: 0.01, max: 1000 });
   }
 
   const KIND_NAMES = { add: 'plus', mul: 'mal', unlock: 'frei', fib: 'Fibonacci' };

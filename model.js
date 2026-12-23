@@ -18,7 +18,7 @@ const PAYING = ['hitDamage', 'toolPower', 'hitRate', 'splash', 'laser', 'moveSpe
 
 function createModel() {
   const { SPLASH_TARGETS, DRONE_FLIGHT, SEEKER_FLIGHT } = MODEL_GUESS;
-  const layers = LAYERS.map(l => ({ ...l, count: 0, ores: ORES.map(() => 0) }));
+  const layers = layersOf(MOUNTAIN.id).map(l => ({ ...l, count: 0, ores: ORES.map(() => 0) }));
   MOUNTAIN.origin.forEach((o, i) => {
     if (!o) return;
     layers[o - 1].count++;
