@@ -196,7 +196,7 @@ function createEditor({ send, copy, players }) {
   // When level l of an upgrade can be bought at the earliest
   const soonest = (r, id, l) => { const t = r.earliest[id]?.[l - 1]; return t === undefined ? '' : t === null ? 'nie' : clock(t); };
   // With the values of the draft
-  const drafted = id => ({ ...upgradeOf(id), ...Object.fromEntries(['kind', 'from', 'step', 'max', 'cost', 'growth', 'limit'].filter(k => TUNING.fields.has(`UPGRADES.${id}.${k}`)).map(k => [k, get(`UPGRADES.${id}.${k}`)])) });
+  const drafted = id => ({ ...upgradeOf(id), ...Object.fromEntries(['kind', 'from', 'step', 'max', 'first', 'cost', 'growth', 'limit'].filter(k => TUNING.fields.has(`UPGRADES.${id}.${k}`)).map(k => [k, get(`UPGRADES.${id}.${k}`)])) });
   const valueText = (u, l) => { const v = upgradeValue(u, l); try { return u.show(v, l); } catch { return num(v); } };
   const sumTo = (u, n) => { let sum = 0; for (let l = 0; l < n; l++) sum += costAt(u, l); return sum; };
   // Results that follow from the draft alone, without the run
@@ -347,7 +347,7 @@ function createEditor({ send, copy, players }) {
         bar.level = f('ab Stufe', 'needs.1');
         bar.list = el('table');
         bar.replaceChildren(el('div', {}, el('b', {}, treeValue(id, 'name')), f('Braucht', 'needs.0', { set: (_, parent) => unlockBy(id, parent) }), bar.level,
-          f('Erster Preis', 'cost'), f('Faktor', 'growth'), f('Stufen', 'max')), el('div', { className: 'scroll' }, bar.list));
+          ...(upgradeOf(id).first === undefined ? [f('Erster Preis', 'cost')] : [f('Erster Preis', 'first'), f('Grundpreis', 'cost')]), f('Faktor', 'growth'), f('Stufen', 'max')), el('div', { className: 'scroll' }, bar.list));
       }
       bar.level.hidden = !parentOf(shown);
       const u = drafted(shown), levels = Array.from({ length: u.max }, (_, l) => l + 1);
@@ -402,7 +402,7 @@ function createEditor({ send, copy, players }) {
         const pick = own(() => get(p + 'name'), 'button');
         pick.type = 'button';
         pick.addEventListener('click', focus);
-        const tr = el('tr', {}, el('th', { scope: 'row' }, pick), f('from'), f('step'), f('max'), f('cost'), f('growth'), out(r => soonest(r, id, 1)));
+        const tr = el('tr', {}, el('th', { scope: 'row' }, pick), f('from'), f('step'), f('max'), f(upgradeOf(id).first === undefined ? 'cost' : 'first'), f('growth'), out(r => soonest(r, id, 1)));
         outputs.push(() => tr.classList.toggle('picked', state.upgrade === id));
         rows.push(tr);
       }
@@ -416,7 +416,7 @@ function createEditor({ send, copy, players }) {
           shown = state.upgrade;
           inputs = inputs.filter(i => !detail.contains(i.input));
           const u = upgradeOf(shown), p = `UPGRADES.${shown}.`, list = el('tbody');
-          const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit'])];
+          const more = ['name', 'info', 'kind', ...(u.limit === undefined ? [] : ['limit']), ...(u.first === undefined ? [] : ['cost'])];
           detail.replaceChildren(el('div', {}, el('h2', {}, u.name), ...more.map(k => line(p + k))),
             el('div', { className: 'scroll levels' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Stufe', 'Wert', 'Preis', 'Frühestens'].map(t => el('th', { scope: 'col' }, t)))), list)));
           detail.levels = list;

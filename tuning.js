@@ -143,7 +143,11 @@ const TUNING = (() => {
     add('upgrades', p + 'step', 'Pro Stufe', 'Kommt mit jeder Stufe dazu, oder wird mit jeder Stufe malgenommen.', { min: -1e9, max: 1e9, int });
     if (u.limit !== undefined) add('upgrades', p + 'limit', 'Höchstens', 'Größer wird der Wert nie.', { min: 0, max: 1e12 });
     add('upgrades', p + 'max', 'Stufen', 'So oft kann man es kaufen.', { min: 1, max: u.id === 'toolPower' ? TOOLS.length - 1 : 300, int: true });
-    add('upgrades', p + 'cost', 'Erster Preis', 'Preis der ersten Stufe.', { min: 0, max: 1e15 });
+    if (u.first === undefined) add('upgrades', p + 'cost', 'Erster Preis', 'Preis der ersten Stufe.', { min: 0, max: 1e15 });
+    else {
+      add('upgrades', p + 'first', 'Erster Preis', 'Preis der ersten Stufe. Die anderen richten sich nicht danach.', { min: 0, max: 1e15 });
+      add('upgrades', p + 'cost', 'Grundpreis', 'Ab Stufe 2: Grundpreis × Faktor ^ (Stufe − 1).', { min: 0, max: 1e15 });
+    }
     add('upgrades', p + 'growth', 'Preisfaktor', 'Jede Stufe kostet so viel mal mehr als die davor. Preise werden auf zwei Stellen gerundet.', { unit: '×', min: 0.1, max: 1000 });
     add('upgrades', p + 'needs.0', 'Braucht', 'Bleibt gesperrt, bis dieses Upgrade weit genug ist.', { type: 'choice', choices: [['', 'nichts'], ...UPGRADES.filter(o => o !== u).map(o => [o.id, o.name])] });
     add('upgrades', p + 'needs.1', 'Auf Stufe', 'So weit muss das andere Upgrade sein.', { min: 0, max: 300, int: true });
